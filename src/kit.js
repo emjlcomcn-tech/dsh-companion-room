@@ -6,7 +6,7 @@ import { mulberry } from './tex.js';
 const V3 = (p) => new THREE.Vector3(p[0], p[1], p[2]);
 
 export class Kit {
-  constructor(scene) { this.scene = scene; this.parent = scene; this.glows = []; this.lights = []; this.tickers = []; this.mode = 'night'; }
+  constructor(scene) { this.scene = scene; this.parent = scene; this.glows = []; this.lights = []; this.tickers = []; this.mode = 'night'; this.overcast = 0; }
   mesh(geo, mat, x = 0, y = 0, z = 0, o = {}) {
     const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z);
     if (o.rot) m.rotation.set(o.rot[0], o.rot[1], o.rot[2]);
@@ -115,11 +115,24 @@ export class Kit {
   rect(color, night, w, h, pos, look, { day = 0 } = {}) {
     const l = new THREE.RectAreaLight(color, night, w, h); l.position.set(pos[0], pos[1], pos[2]); l.lookAt(look[0], look[1], look[2]); return this.light(l, night, day);
   }
+  _applyModeLights() {
+    const mode = this.mode, fill = mode === 'day' ? this.overcast : 0;
+    const pickI = (I) => (mode === 'day' && fill > 0
+      ? I.day + (I.night - I.day) * fill
+      : (I[mode] ?? (mode === 'dusk' ? I.day + (I.night - I.day) * .7 : I.night)));
+    for (const m of this.glows) m.emissiveIntensity = pickI(m.userData.I);
+    for (const l of this.lights) { l.intensity = pickI(l.userData.I); if (l.shadow && l.userData.sh == null) l.userData.sh = l.castShadow; if (l.shadow) l.castShadow = l.userData.sh && l.intensity > 0; }
+  }
   setMode(mode) {
     this.mode = mode;
-    for (const m of this.glows) m.emissiveIntensity = m.userData.I[mode];
+    this._applyModeLights();
     for (const f of this.onMode || []) f(mode);
-    for (const l of this.lights) { l.intensity = l.userData.I[mode]; if (l.shadow && l.userData.sh == null) l.userData.sh = l.castShadow; if (l.shadow) l.castShadow = l.userData.sh && l.intensity > 0; }
+  }
+  setOvercast(fill) {
+    const v = Math.max(0, Math.min(1, Number(fill) || 0));
+    if (v === this.overcast) return;
+    this.overcast = v;
+    this._applyModeLights();
   }
   tick(dt, t) { for (const f of this.tickers) f(dt, t); }
 }

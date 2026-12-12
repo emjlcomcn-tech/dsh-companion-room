@@ -16,6 +16,12 @@ dsh plugin --profile desktop add "C:/path/to/dsh-companion-room-0.1.5.tgz"
 
 重开 DSH 后打开 [小屋](http://127.0.0.1:8791/)。首次打开会进入设置，选择工作区，填写角色称呼后保存。小屋页的「小屋设置」可以回到此页。端口冲突时，在本地生成的 `companion-room/settings.json` 修改 `port` 后重开 DSH。
 
+## 房间特性（主题、时段、天气与互动）
+
+- **双主题与时段**：支持赛博夜城（`cyber`）与 Cozy Loft（`cozy`），可在小屋设置切换或通过 `?roomTheme=cozy|cyber` 预览。Cozy Loft 具备暖色实墙外壳（含南墙胡桃木主大门与餐桌宽景横窗）、露天泳池露台、全程序化周边街区（贴身花篱地灯、街道与停靠车、石板瓦近邻夜窗、雨夜湿地反光与 2D 远景环带）以及三档自然时段（白天 / 黄昏 / 夜晚，支持 `?tod=day|dusk|night` 预览）；赛博夜城维持昼夜两档。
+- **天气系统**：服务端自动流转晴天 / 多云 / 雨天并带有风向风速，联动房间窗面雨痕、Cozy Loft 外景雨线与泳池涟漪，以及互动地图天气。
+- **房内互动与多语言**：支持页内聊天、前往游泳/弹钢琴、情境背景音乐（夜晚 `vivaldi-winter.ogg` / 钢琴 `moonlight.ogg`，默认静音可手动开关，地图或分享模式自动隐藏），以及中英文界面切换（页面切换或 `?lang=en|zh`）。
+
 ## 局域网访问
 
 1. 在运行 DSH 的电脑上打开 [本机入口](http://127.0.0.1:8791/)，完成首次设置并保存。
@@ -32,6 +38,7 @@ dsh plugin --profile desktop add "C:/path/to/dsh-companion-room-0.1.5.tgz"
 - 会话照常使用绑定工作区现有的 DSH 人设与记忆。生成心声时，插件会尝试读取工作区的 `记忆/记忆卡.md` 或 `AGENT.md`。也可将 `personaFile` 设为工作区内的相对文件路径。自动心声和 QQ 功能默认关闭。
 - 如已使用生成 `qq-bridge-config.json` 的 QQ 桥，在设置打开 QQ 私聊。插件会核对该 QQ 私聊是否属于选中的工作区。`room_look`、`room_do`、`room_go`、`room_sleep`、`room_snapshot` 可供已绑定的会话使用。自动 QQ 通知默认关闭，相关本地设置为 `qqNotify`。
 - 内置的大肥鱼模型和表情贴图位于 `lib/models/`，由「不想待在银河系」制作，经授权随本项目发布。若本机已有完整的四个兼容模型文件，`companion-room/r3d/` 里的文件优先加载。
+- 随包 `lib/r3d/` 已内置 Cozy Loft 外壳模型 `loft-shell.glb`、背景音乐 `vivaldi-winter.ogg` / `moonlight.ogg` 与六套 PBR 贴图（`tex-*` `.webp` 与 `*_n.webp`）；若在 `companion-room/r3d/` 下放置同名文件则会优先覆盖加载。`/r3d/` 静态资产采用 `ETag` + `no-cache` 协商缓存，更新后刷新即生效。
 - 程序生成的小猫随包提供，在小屋设置中启用，默认名字是「小猫」，可自行更名。菲比啾比模型文件不进入发布包。
 
 ## 从源码构建

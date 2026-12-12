@@ -13,7 +13,9 @@ import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUnifo
 import * as TX from './tex.js';
 import { Kit } from './kit.js';
 import { DFY, POSES, RIM } from './char3d.js';
-import { buildRoom, buildCity, W, D, WH, LY, LOFT, STAIR, DESK_CHAIR } from './room.js';
+import { buildRoom, buildCity, W, D, WH, LY, LOFT, STAIR, DESK_CHAIR, PIANO } from './room.js';
+import { mountTheme, shellOpenings, SHELL_ROOF } from './theme.js';
+import { buildLoftExterior } from './loft-exterior.js';
 import { TERRACE, POOL, POOL_STEPS } from './terrace.js';
 import { Nav } from './nav.js';
 import { buildShafts } from './shafts.js';
@@ -25,6 +27,7 @@ import { buildOffice } from './office.js';
 import { buildLeisureScene } from './leisure-scene.js';
 import { addVenueLighting, buildPlaceFinishes, buildVenueShell, venueLamp } from './place-finish.js';
 import { createCityMap } from './city-map.js';
+import { modeFor, DUSK_SUN_DIR, overcastFor, overcastGrade } from './tod.js';
 
 const $ = (id) => document.getElementById(id);
 const Q = new URLSearchParams(location.search), STILL = Q.has('still');
@@ -40,13 +43,13 @@ const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
 const LOW = (Q.get('q') || saved || (mobile ? 'low' : 'high')) === 'low';
 const stage = $('stage');
 let Wd = stage.clientWidth || innerWidth || 1600, Ht = stage.clientHeight || innerHeight || 1000;
-let cityMap = null, cityOpen = false, mapVisit = null;
+let cityMap = null, cityOpen = false, mapVisit = null, lastTheme = null;
 
 let renderer;
 try { renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: STILL, powerPreference: 'high-performance' }); }
 catch (e) { if (PING) { ping('webgl', 'WebGL 开不起来：' + (e?.message || e)); throw e; } location.replace('/classic'); throw e; }
 if (PING) { const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); ping('gl:' + (ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : 'unknown').slice(0, 50)); }
-renderer.setPixelRatio(STILL ? 1 : Math.min(devicePixelRatio, LOW ? 1.25 : 2)); renderer.setSize(Wd, Ht);
+renderer.setPixelRatio(STILL ? 1 : Math.min(devicePixelRatio * (LOW ? 1 : 1.5), LOW ? 1.25 : 2.2)); renderer.setSize(Wd, Ht);
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 // Neutral 比 ACES 颜色更干净、不发灰发橙，接近二游那种通透的观感
 renderer.toneMapping = THREE.NeutralToneMapping;
@@ -55,6 +58,11 @@ RectAreaLightUniformsLib.init();
 
 const scene = new THREE.Scene(), K = new Kit(scene);
 const room = buildRoom(K);
+// 主题外壳：cyber 用原来的幕墙，cozy 换成暖色外壳 GLB；剖切跟着房间一起走
+const theme = mountTheme(scene, room.facades);
+room.roomThemeFromLayout = theme.layout;
+// 外壳的剖切挂在 room.updateCutaway 上（谁调它外壳都跟着同步）
+room.setCutHook((eye) => theme.cut(eye));
 const finishes = buildPlaceFinishes(K, room.materials);
 const office = buildOffice(K, finishes);
 const excursion = buildLeisureScene(K, finishes);
@@ -77,10 +85,24 @@ const solid = new Nav(scene, { ...navArea, radius: 0, levels: NAV_LV }); // 家�
 const CAT_LV = [{ ...NAV_LV[0], y1: .3 }];
 const catNav = new Nav(scene, { ...navArea, radius: .12, levels: CAT_LV }), catSolid = new Nav(scene, { ...navArea, radius: 0, levels: CAT_LV });
 const city = buildCity(K, scene);
-for (const [x, z, w, d] of [[-.4, -.4, W + .8, TERRACE.z + .4], [-.4, TERRACE.z, TERRACE.x + .4, D - TERRACE.z]]) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(w, .1, d), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
-  m.position.set(x + w / 2, WH + .1, z + d / 2); m.castShadow = true; m.userData.noAO = true; scene.add(m);
-}
+// 不可见的遮光盒：cyber 用原来那两块；loft 换成和新外壳 L 形屋顶一致的两块（露台上方不遮）
+const caster = (rects) => {
+  const g = new THREE.Group();
+  for (const [x0, z0, x1, z1] of rects) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, .1, z1 - z0), new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
+    m.position.set((x0 + x1) / 2, WH + .1, (z0 + z1) / 2);
+    m.castShadow = true; m.userData.noAO = true; g.add(m);
+  }
+  scene.add(g);
+  return g;
+};
+const castCyber = caster([[-.4, -.4, W + .4, TERRACE.z + .4], [-.4, TERRACE.z, TERRACE.x + .4, D]]);
+const castLoft = caster(SHELL_ROOF.map(([x0, x1, z0, z1]) => [x0, z0, x1, z1]));
+castLoft.visible = false;
+// 房间外的郊区：和地图同一份布局数据，只有 loft 主题显示
+const exterior = buildLoftExterior(K, scene);
+// 外壳玻璃上的雨痕往下滚（房间自己那套在 room.js 里滚）
+K.tickers.push((dt) => { if (rainOf() <= .02) return; for (const mesh of window.taRoomShell?.rain || []) if (mesh.visible) mesh.material.map.offset.y += dt * .22; });
 
 // 客厅石材地面的真实倒影（只在高画质）：镜面再渲染一遍场景，稍微模糊、按视角的菲涅尔衰减，加法叠在石材上
 let floorRefl = null;
@@ -101,18 +123,53 @@ if (!LOW && !Q.has('norefl')) {
   floorRefl.userData.noAO = true; floorRefl.userData.noNav = true; scene.add(floorRefl);
 }
 const pm = new THREE.PMREMGenerator(renderer), envs = {};
-for (const m of ['night', 'day']) { const t = TX.envEquirect(m); t.mapping = THREE.EquirectangularReflectionMapping; envs[m] = pm.fromEquirectangular(t).texture; }
-const sky = { night: TX.skyTex('night'), day: TX.skyTex('day') };
+for (const m of ['night', 'day', 'dusk', 'overcast', 'overcastDusk']) { const t = TX.envEquirect(m); t.mapping = THREE.EquirectangularReflectionMapping; envs[m] = pm.fromEquirectangular(t).texture; t.dispose(); }
+pm.dispose();
+const sky = { night: TX.skyTex('night'), day: TX.skyTex('day'), dusk: TX.skyTex('dusk'), overcast: TX.skyTex('overcast'), overcastDusk: TX.skyTex('overcastDusk') };
 const hemi = new THREE.HemisphereLight(0x3a4680, 0x1a1210, .4); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0x8fa8ff, 1.5); sun.target.position.set(4, 0, 4);
 sun.castShadow = true; sun.shadow.mapSize.set(LOW ? 1024 : 2048, LOW ? 1024 : 2048); Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 70 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = .03; sun.shadow.radius = 4;
 scene.add(sun, sun.target);
-// 光柱从迎光侧的实际窗洞出发。
-const SUN_DAY = new THREE.Vector3(21, 11.6, -17), SUN_NIGHT = new THREE.Vector3(-16, 11, -5);
-const sunDirection = sun.target.position.clone().sub(SUN_DAY);
-const sunOpenings = room.sunWindows.filter(({ inward }) => inward.dot(sunDirection) > 0);
+// ---- 时刻的唯一来源 ----
+// 房间和地图读同一份「现在是白天还是夜晚」，太阳的方向和高度也统一：
+// loft 用的是和地图同一个方向的太阳（src/city-scenery.js 里 sun.position (-43,85,43)、target (0,0,8)，
+// 方向 = target - position = (43,-85,-35)），所以屋里屋外、地图上看到的太阳在同一个方位；
+// cyber 保留原来的东北低角度太阳，外观一点不变。
+const MAP_SUN_DIR = new THREE.Vector3(43, -85, -35);   // 地图里太阳的方向（src/city-scenery.js 同向）
+const LOFT_SUN = new THREE.Vector3(4, 0, 4).sub(MAP_SUN_DIR.clone().normalize().multiplyScalar(40));
+const LOFT_DUSK_SUN = new THREE.Vector3(4, 0, 4).sub(new THREE.Vector3(...DUSK_SUN_DIR).normalize().multiplyScalar(40));
+const TOD = {
+  cyber: {
+    day: { pos: new THREE.Vector3(21, 11.6, -17), color: 0xffe6c7, intensity: 5.9 },
+    night: { pos: new THREE.Vector3(-16, 11, -5), color: 0x91c5f1, intensity: 1.5 },
+  },
+  loft: {
+    day: { pos: LOFT_SUN.clone(), color: 0xffe3bd, intensity: 5.4 },
+    dusk: { pos: LOFT_DUSK_SUN.clone(), color: 0xffa86a, intensity: 3.1 },
+    night: { pos: LOFT_SUN.clone(), color: 0xadbbf4, intensity: 1.4 },
+  },
+};
+const themeKey = () => (window.taRoomTheme === 'cozy' ? 'loft' : 'cyber');
+const isLoft = () => themeKey() === 'loft';
+// 光柱从迎光侧的实际窗洞出发（loft 用外壳的洞口，cyber 用房间自己的洞口）
+const sunDirection = new THREE.Vector3();
 const interior = new THREE.Box3(new THREE.Vector3(0, 0, 0), new THREE.Vector3(W, WH, D));
-const shafts = buildShafts(scene, sunOpenings, sunDirection, interior);
+let shafts = null;
+const lastSunDir = new THREE.Vector3(0, 0, 0);
+function rebuildShafts(force = false) {
+  const dir = sun.target.position.clone().sub(sun.position).normalize();
+  if (!force && shafts && lastSunDir.dot(dir) > .9999) return;
+  lastSunDir.copy(dir);
+  const list = isLoft() ? shellOpenings() : room.sunWindows;
+  const wins = list.filter(({ inward }) => inward.dot(dir) > 0);
+  if (shafts) {
+    scene.remove(shafts.group);
+    shafts.group.traverse((o) => { o.geometry?.dispose(); });
+    shafts.mat.dispose(); shafts.dustMat.dispose();
+  }
+  shafts = buildShafts(scene, wins, dir, interior);
+  shafts.group.visible = MODE !== 'night';
+}
 // 白天屋里的“反弹光”：阳光落在地板上再弹到墙和天花板，用一盏很弱的暖色面光源近似
 const bounce = new THREE.RectAreaLight(0xffc996, 0, 9, 7); bounce.position.set(5, .15, 4.5); bounce.lookAt(5, 5, 4.5); scene.add(bounce);
 
@@ -224,10 +281,11 @@ const _clampT = () => {
 };
 const _v = new THREE.Vector3(); controls.addEventListener('change', _clampT);
 function updateCutaway() {
-  room.updateCutaway(camera.position);
+  room.updateCutaway(camera.position);   // 外壳的剖切也在这里面（room.setCutHook）
   city.updateCutaway(camera.position);
   office.updateCutaway(camera.position);
   excursion.updateCutaway(camera.position);
+  exterior.updateCutaway(camera.position);
   updateWardCutaway(camera.position);
 }
 controls.addEventListener('change', updateCutaway);
@@ -260,7 +318,9 @@ renderer.domElement.addEventListener('dblclick', (e) => {
   if (hit) setFollow(true); else resetView();
 });
 
-const characterSettings = { base: Q.get('r3dbase') || '/r3d/', height: 1.25, anisotropy: Math.min(LOW ? 4 : 8, renderer.capabilities.getMaxAnisotropy()) };
+const rawR3dBase = Q.get('r3dbase') || '';
+const R3D_BASE = rawR3dBase.startsWith('/') && !rawR3dBase.startsWith('//') ? rawR3dBase : '/r3d/';
+const characterSettings = { base: R3D_BASE, height: 1.25, anisotropy: Math.min(LOW ? 4 : 8, renderer.capabilities.getMaxAnisotropy()) };
 const char = new DFY(scene, characterSettings);
 const characterCredit = '「大肥鱼」by 不想待在银河系';
 const settingsButton = $('roomSettings');
@@ -276,12 +336,12 @@ function showCharacter() {
   $('dfyCredit').textContent = char.model ? characterCredit + '。' : '模型可在本机按说明配置。';
 }
 const cat = new Cat(scene); cat.root.visible = false;
-const feibi = new Feibi(scene, nav, { base: Q.get('r3dbase') || '/r3d/', anisotropy: Math.min(4, renderer.capabilities.getMaxAnisotropy()) });
+const feibi = new Feibi(scene, nav, { base: R3D_BASE, anisotropy: Math.min(4, renderer.capabilities.getMaxAnisotropy()) });
 feibi.solid = solid;
 const feibiButton = $('feibiBtn');
 const feibiBubble = $('feibiBubble');
 const feibiAnchor = new THREE.Vector3();
-let feibiLoading = null, feibiCredit = null;
+let feibiLoading = null, feibiCredit = null, lastFeibiLine = '', feibiHalf = 0;
 function greetFeibi() {
   if (!feibi.root.visible) return;
   const { x, z } = feibi.root.position;
@@ -303,14 +363,15 @@ function updateFeibi(dt) {
   feibiAnchor.project(camera);
   feibiBubble.hidden = feibiAnchor.z >= 1 || Math.abs(feibiAnchor.x) > .91 || Math.abs(feibiAnchor.y) > .90;
   if (!feibiBubble.hidden) {
-    if (feibiBubble.textContent !== line) feibiBubble.textContent = line;
-    const half = feibiBubble.offsetWidth * .5;
+    if (line !== lastFeibiLine) { lastFeibiLine = line; feibiBubble.textContent = line; feibiHalf = 0; }
+    if (!feibiHalf) feibiHalf = feibiBubble.offsetWidth * .5;
+    const half = feibiHalf;
     feibiBubble.style.left = THREE.MathUtils.clamp((feibiAnchor.x * .5 + .5) * Wd, half + 8, Wd - half - 8) + 'px';
     feibiBubble.style.top = ((-feibiAnchor.y * .5 + .5) * Ht) + 'px';
   }
 }
 
-let friendPlay = null, nextFriendPlay = 0, playedFriendEvent = null, finishedFriendEvent = null, nextFriendAttempt = 0;
+let friendPlay = null, nextFriendPlay = 0, playedFriendEvent = null, finishedFriendEvent = null, nextFriendAttempt = 0, lastFriendTitle = null;
 const friendButton = $('friendBtn');
 const friendIdle = new Set(['idle', 'read', 'music', 'window', 'keptAwake', 'playcat', 'petcat', 'lounge', 'playfeibi']);
 const householdTopics = ['snacks', 'cups', 'curtain'];
@@ -395,7 +456,8 @@ function updateFriendPlay(dt) {
   if (friendButton) {
     friendButton.hidden = !feibi.root.visible;
     friendButton.disabled = !ready || !!friendPlay;
-    friendButton.title = ready ? '' : '大肥鱼在一楼有空时可以聊会儿';
+    const nextTitle = ready ? '' : '大肥鱼在一楼有空时可以聊会儿';
+    if (nextTitle !== lastFriendTitle) { lastFriendTitle = nextTitle; friendButton.title = nextTitle; }
   }
   if (!friendPlay) {
     if (event !== null) {
@@ -480,7 +542,18 @@ if (LOW) {
   const fxaa = new ShaderPass(FXAAShader);
   fxaa.setSize = (width, height) => fxaa.uniforms.resolution.value.set(1 / Math.max(1, width), 1 / Math.max(1, height));
   composer.addPass(fxaa);
-} else composer.addPass(new SMAAPass(Wd, Ht));
+} else {
+  composer.addPass(new SMAAPass(Wd, Ht));
+}
+// 锐化（unsharp mask）：抗锯齿之后、调色之前，两种画质都过一道
+const sharpen = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, resolution: { value: new THREE.Vector2(1, 1) }, amount: { value: .35 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 resolution; uniform float amount; varying vec2 vUv;
+    void main(){ vec4 c=texture2D(tDiffuse,vUv); vec2 t=min(1./resolution,vec2(0.002)); vec4 n=texture2D(tDiffuse,vUv+vec2(0.,-t.y)); vec4 s=texture2D(tDiffuse,vUv+vec2(0.,t.y)); vec4 e=texture2D(tDiffuse,vUv+vec2(t.x,0.)); vec4 w=texture2D(tDiffuse,vUv-vec2(t.x,0.)); vec3 b=(n.rgb+s.rgb+e.rgb+w.rgb)*.25; vec3 det=max(c.rgb-b,0.); gl_FragColor=vec4(clamp(c.rgb+det*amount,0.,1.),c.a); }`,
+});
+sharpen.setSize = (width, height) => sharpen.uniforms.resolution.value.set(1 / Math.max(1, width), 1 / Math.max(1, height));
+composer.addPass(sharpen);
 const final = new ShaderPass({
   // 调色：暗部 / 亮部分别染色（split toning）、饱和度、对比度、暗角，昼夜各一套
   uniforms: { tDiffuse: { value: null }, time: { value: 0 }, grain: { value: .005 }, shTint: { value: new THREE.Vector3(.92, 1, 1.1) }, hiTint: { value: new THREE.Vector3(1.06, 1, .93) }, sat: { value: 1.08 }, con: { value: 1.07 }, vig: { value: .85 }, lift: { value: new THREE.Vector3(0, 0, 0) } },
@@ -498,35 +571,149 @@ const final = new ShaderPass({
       col+=(n-.5)*grain; gl_FragColor=vec4(col,1.); }` });
 composer.addPass(final);
 
-let MODE = null;
+let MODE = null, WEATHER = null;
+function parseWeatherQuery(q) {
+  const cond = q.get('weather');
+  if (!['clear', 'cloudy', 'rain'].includes(cond)) return undefined;
+  const num = (k, dflt) => { const v = Number(q.get(k)); return q.has(k) && Number.isFinite(v) ? v : dflt; };
+  const intensity = cond === 'rain' ? Math.max(0, Math.min(1, num('rain', 1))) : 0;
+  const cloud = Math.max(0, Math.min(1, num('cloud', cond === 'rain' ? .85 : cond === 'cloudy' ? .65 : .1)));
+  let dir = 30, speed = cond === 'rain' ? 6 : 2;
+  if (q.has('wind')) {
+    const [wd, ws] = q.get('wind').split(',').map(Number);
+    if (Number.isFinite(wd)) dir = ((wd % 360) + 360) % 360;
+    if (Number.isFinite(ws)) speed = Math.max(0, ws);
+  }
+  return { condition: cond, intensity, cloud, wind: { dir, speed }, since: 0, until: 1e15 };
+}
+let manualWeather = parseWeatherQuery(Q);
+const effectiveWeather = (w) => (manualWeather !== undefined ? manualWeather : (w ?? null));
+const cloudOf = () => (WEATHER ? Math.max(0, Math.min(1, WEATHER.cloud || 0)) : 0);
+const rainOf = () => (WEATHER ? (WEATHER.condition === 'rain' ? Math.max(0, Math.min(1, WEATHER.intensity ?? 1)) : 0) : 0);
 function setMode(mode) {
   if (mode === MODE) return; MODE = mode;
-  K.setMode(mode); scene.environment = envs[mode]; scene.background = sky[mode];
-  const u = final.uniforms, night = mode === 'night';
-  shafts.group.visible = !night; bounce.intensity = night ? 0 : 1.1;
-  if (floorRefl) floorRefl.material.uniforms.strength.value = night ? .45 : .2;
+  K.setMode(mode);
+  theme.setMode?.(mode);
+  applyLighting();
+  document.body.dataset.mode = mode;
+}
+// 灯光只有这一处：昼夜/黄昏 + 天气（云量压低太阳和天光；雨量交给各自的材质）
+function applyLighting(forceShafts = false) {
+  const mode = MODE === 'dusk' && isLoft() ? 'dusk' : MODE === 'night' ? 'night' : 'day';
+  const night = mode === 'night', dusk = mode === 'dusk';
+  const cloud = cloudOf();
+  const tod = TOD[themeKey()][mode];
+  const oc = overcastFor(WEATHER, { isLoft: isLoft() }), g = overcastGrade(oc, mode);
+  const skyKey = oc >= .5 && !night ? (dusk ? 'overcastDusk' : 'overcast') : mode;
+  scene.environment = envs[skyKey]; scene.background = sky[skyKey]; scene.backgroundIntensity = g.bgIntensity;
+  const u = final.uniforms;
+  sun.position.copy(tod.pos);
+  sun.color.setHex(tod.color);
+  sun.intensity = tod.intensity * (1 - cloud * .52);
+  rebuildShafts(forceShafts);
+  shafts.group.visible = !night && g.shafts; bounce.intensity = night ? 0 : dusk ? .55 : 1.1;
+  if (floorRefl) floorRefl.material.uniforms.strength.value = night ? .45 : dusk ? .32 : .2;
   if (night) {
     // 夜里：冷色月光 + 城市蓝紫环境光打底，暖灯只做点缀；暗部压青蓝，避免整屋发橙
-    scene.environmentIntensity = .34; hemi.color.set(0x6186a6); hemi.groundColor.set(0x302d2e); hemi.intensity = .63; sun.color.set(0x91c5f1); sun.intensity = 1.5; sun.position.copy(SUN_NIGHT);
+    scene.environmentIntensity = .34 * (1 - cloud * .34); hemi.color.set(0x6186a6); hemi.groundColor.set(0x302d2e); hemi.intensity = .63 * (1 - cloud * .3);
     scene.fog = new THREE.Fog(0x131b2d, 30, 115); renderer.toneMappingExposure = 1.12; bloom.strength = .25; bloom.threshold = 1.15;
     u.shTint.value.set(.94, .99, 1.10); u.hiTint.value.set(1.04, 1, .94); u.sat.value = .94; u.con.value = 1.06; u.vig.value = .61; u.lift.value.set(.004, .007, .012);
     RIM.value.setRGB(.22, .28, .55);
+  } else if (dusk) {
+    // 黄昏（仅 Cozy Loft）：低角度暖阳斜射入屋，暮色天光 + 暖琥珀光柱，保留地毯与小猫暗部可读性
+    scene.environmentIntensity = .44 * (1 - cloud * .34); hemi.color.set(0x9b92c2); hemi.groundColor.set(0x5c4236); hemi.intensity = .68 * (1 - cloud * .3);
+    scene.fog = new THREE.Fog(new THREE.Color(0x9d7a7c).lerp(new THREE.Color(0x6c6674), cloud * .5), 22, 130); renderer.toneMappingExposure = 1.08; bloom.strength = .21; bloom.threshold = 1.14;
+    shafts.mat.uniforms.uColor.value.setRGB(1.0, .66, .34);
+    shafts.mat.uniforms.uI.value = .085 * (1 - cloud * .5);
+    shafts.dustMat.uniforms.uColor.value.setRGB(1.0, .74, .44);
+    shafts.dustMat.uniforms.uI.value = .36 * (1 - cloud * .4);
+    u.shTint.value.set(.93, .95, 1.09); u.hiTint.value.set(1.08, .98, .88); u.sat.value = 1.0; u.con.value = 1.05; u.vig.value = .54; u.lift.value.set(.010, .009, .014);
+    RIM.value.setRGB(.46, .29, .24);
   } else {
     // 白天：暖色低角度阳光是主角（明暗对比要清楚），天光偏蓝，暗部带一点冷色，亮部偏暖
-    scene.environmentIntensity = .55; hemi.color.set(0xb8d2ff); hemi.groundColor.set(0x7a6b5d); hemi.intensity = .78; sun.color.set(0xffe6c7); sun.intensity = 5.9; sun.position.copy(SUN_DAY);
-    scene.fog = new THREE.Fog(0xa9c7ee, 22, 150); renderer.toneMappingExposure = 1.05; bloom.strength = .16; bloom.threshold = 1.17;
-    shafts.mat.uniforms.uI.value = .069; shafts.dustMat.uniforms.uI.value = .30;
+    scene.environmentIntensity = .55 * (1 - cloud * .34); hemi.color.set(0xb8d2ff); hemi.groundColor.set(0x7a6b5d); hemi.intensity = .78 * (1 - cloud * .3);
+    scene.fog = new THREE.Fog(new THREE.Color(0xa9c7ee).lerp(new THREE.Color(0x9aa4b0), cloud * .5), 22, 150); renderer.toneMappingExposure = 1.05; bloom.strength = .16; bloom.threshold = 1.17;
+    shafts.mat.uniforms.uColor.value.setRGB(1.0, .86, .62);
+    shafts.mat.uniforms.uI.value = .069 * (1 - cloud * .5);
+    shafts.dustMat.uniforms.uColor.value.setRGB(1.0, .9, .72);
+    shafts.dustMat.uniforms.uI.value = .30 * (1 - cloud * .4);
     u.shTint.value.set(.96, 1.0, 1.07); u.hiTint.value.set(1.04, 1.0, .96); u.sat.value = .97; u.con.value = 1.05; u.vig.value = .48; u.lift.value.set(.01, .014, .020);
     RIM.value.setRGB(.35, .3, .22);
   }
+  sun.intensity *= g.sun;
+  scene.environmentIntensity *= g.env;
+  hemi.intensity *= g.hemi;
+  if (g.hemiColor != null) hemi.color.lerp(new THREE.Color(g.hemiColor), oc);
+  bounce.intensity *= g.bounce;
+  renderer.toneMappingExposure += g.exposure;
+  u.sat.value *= g.sat;
+  if (oc > 0) {
+    u.hiTint.value.lerp(new THREE.Vector3(1, 1, 1), oc * .8);
+    u.shTint.value.lerp(new THREE.Vector3(.95, 1, 1.06), oc * .6);
+  }
+  if (g.fogColor != null) {
+    scene.fog.color.lerp(new THREE.Color(g.fogColor), oc);
+    scene.fog.near *= g.fogNear;
+    scene.fog.far *= g.fogFar;
+  }
+  K.setOvercast(g.kitFill);
+  theme.setOvercast?.(oc);
+  exterior.setMode?.(mode);
+  exterior.setOvercast?.(oc);
   if (LOW) for (const l of K.lights) if (l.shadow && (l.isPointLight || l.isSpotLight)) { l.castShadow = false; l.userData.sh = false; }
-  document.body.dataset.mode = mode;
 }
-const modeFor = (t) => { if (Q.get('tod')) return Q.get('tod') === 'day' ? 'day' : 'night'; const h = new Date(t).getHours(); return h >= 7 && h < 18 ? 'day' : 'night'; };
-setMode(modeFor(Date.now()));
+// 主题切换：外壳、屋里的小装饰、屋外的郊区和地图风格一起换
+function syncShellRain() {
+  const rain = rainOf();
+  for (const mesh of window.taRoomShell?.rain || []) { mesh.visible = rain > .02; mesh.material.opacity = .65 * rain; }
+}
+const currentModeFor = (t) => modeFor(t, { isLoft: isLoft(), todQuery: Q.get('tod') || '' });
+function applyTheme() {
+  lastTheme = window.taRoomTheme || 'cyber';
+  const loft = isLoft();
+  const nextMode = currentModeFor(S?.now ?? Date.now());
+  room.setLoftLook(loft);
+  city.root.visible = !loft;
+  exterior.setVisible(loft);
+  castCyber.visible = !loft;
+  castLoft.visible = loft;
+  syncShellRain();
+  if (nextMode !== MODE) {
+    MODE = nextMode;
+    K.setMode(nextMode);
+    document.body.dataset.mode = nextMode;
+  }
+  theme.setMode?.(nextMode);
+  applyLighting(true);
+  cityMap?.setStyle(loft ? 'loft' : 'city');
+  if (cityOpen && cityMap) cityMap.sync(S, nextMode, effectiveWeather(S?.weather));
+}
+window.taRoomThemeChanged = () => applyTheme();
+// 天气：玻璃上的雨痕、室外的地面、泳池的涟漪都按 S.weather 走
+function setWeather(next) {
+  const a = WEATHER, b = next || null;
+  const same = a === b || (!!a && !!b && a.condition === b.condition && a.intensity === b.intensity && a.cloud === b.cloud
+    && a.wind?.dir === b.wind?.dir && a.wind?.speed === b.wind?.speed);
+  WEATHER = b;
+  room.setWeather(WEATHER);
+  exterior.setWeather(WEATHER);
+  // 外壳玻璃上的雨痕（theme.js 铺的那一套）
+  syncShellRain();
+  if (!same) applyLighting();
+}
+setMode(currentModeFor(Date.now()));
+if (manualWeather !== undefined) setWeather(manualWeather);
 
-function resize() { Wd = stage.clientWidth; Ht = stage.clientHeight; if (!Wd || !Ht) return; camera.aspect = Wd / Ht; camera.updateProjectionMatrix(); renderer.setSize(Wd, Ht); composer.setSize(Wd, Ht); cityMap?.resize(Wd, Ht); }
-addEventListener('resize', resize); new ResizeObserver(resize).observe(stage);
+function resize(force = false) {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  if (!w || !h || (!force && w === Wd && h === Ht)) return;
+  Wd = w; Ht = h;
+  bubbleHalf = 0; feibiHalf = 0;
+  camera.aspect = Wd / Ht; camera.updateProjectionMatrix(); renderer.setSize(Wd, Ht); composer.setSize(Wd, Ht); cityMap?.resize(Wd, Ht);
+}
+let resizeRaf = 0;
+const scheduleResize = () => { if (!resizeRaf) resizeRaf = requestAnimationFrame(() => { resizeRaf = 0; resize(); }); };
+addEventListener('resize', scheduleResize); new ResizeObserver(scheduleResize).observe(stage);
 
 // ---------- 状态：她在哪、在干嘛 ----------
 const stairCenter = STAIR.x + STAIR.width / 2;
@@ -542,6 +729,37 @@ let pickingWalk = false, walkDestination = null, walkPress = null;
 let activityReached = true;
 let swimming = false, poolMotion = null;
 const poolEntry = { x: POOL.x - .48, y: POOL_STEPS.z + POOL_STEPS.width / 2, z: 0 };
+// 雨点打在泳池水面上的涟漪（雨量由天气状态决定）
+const RIPPLE_MAX = 24, rippleGeo = new THREE.RingGeometry(.62, 1, 20), ripples = [];
+for (let i = 0; i < RIPPLE_MAX; i++) {
+  const m = new THREE.Mesh(rippleGeo, new THREE.MeshBasicMaterial({ color: 0xbfe6f2, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+  m.rotation.x = -Math.PI / 2; m.visible = false; m.userData.noAO = true; m.userData.noNav = true; m.renderOrder = 3;
+  scene.add(m);
+  ripples.push({ mesh: m, t: 1 });
+}
+let rippleClock = 0;
+function updateRipples(dt) {
+  const rain = rainOf();
+  if (rain > .02) {
+    rippleClock -= dt * (2 + rain * 14);
+    while (rippleClock <= 0) {
+      rippleClock += 1;
+      const r = ripples.find((x) => x.t >= 1);
+      if (!r) break;
+      r.t = 0;
+      const pad = .46;
+      r.mesh.position.set(POOL.x + pad + Math.random() * Math.max(.1, POOL.right - POOL.x - pad * 2), -.068, POOL.z + pad + Math.random() * Math.max(.1, POOL.back - POOL.z - pad * 2));
+      r.mesh.visible = true;
+    }
+  }
+  for (const r of ripples) {
+    if (r.t >= 1) { r.mesh.visible = false; continue; }
+    r.t = Math.min(1, r.t + dt * .8);
+    const s = .12 + r.t * .30;
+    r.mesh.scale.set(s, s, 1);
+    r.mesh.material.opacity = (1 - r.t) * .5 * rain;
+  }
+}
 const waterEntry = { x: POOL.x + .85, y: poolEntry.y };
 const poolWaypoint = (x, y, pool = 'swim') => ({ x, y, z: 0, pool });
 const poolExit = () => [poolWaypoint(waterEntry.x, waterEntry.y), poolWaypoint(poolEntry.x, poolEntry.y, 'stairs')];
@@ -574,6 +792,7 @@ const PLACES = {
   dress: { p: [0.75, 1.4, 0], yaw: N, pose: 'dress' }, plant: { p: [7.36, 1.25, 0], yaw: N, pose: 'plant' }, idle: { p: [8.92, 3.40, 0], yaw: CAMYAW, pose: 'stand' },
   playfeibi: { p: [12.84, 2.65, 0], yaw: Math.PI / 2, pose: 'stand' },
   stargaze: { p: [telescopeStand.x, telescopeStand.y, LY], yaw: telescopeStand.yaw, pose: 'stargaze' }, lounge: { ...loftSeat, yaw: N, pose: 'sit' },
+  piano: { p: [PIANO.x, PIANO.z, 0], yaw: PIANO.yaw, pose: 'sit', seat: PIANO.h },
   // 养猫
   feedcat: { p: [5.95, 9.2, 0], yaw: WEST, pose: 'plant' }, scoop: { p: [3.95, 6.55, 0], yaw: E, pose: 'plant' },
   petcat: { ...livingSeat, yaw: N, pose: 'petcat' }, playcat: { p: [8.81, 3.06, 0], yaw: E, pose: 'plant', mood: 'smile' },
@@ -663,8 +882,8 @@ function updateWalkHint(message) {
   hint.hidden = !text;
   hint.textContent = text;
   $('resumeBtn').hidden = !walkDestination;
-  const button = $('swimBtn');
-  if (button) button.textContent = swimming || poolMotion ? '上岸' : '去游泳';
+  const button = $('goSwim');
+  if (button) button.textContent = swimming || poolMotion ? '上岸' : '🌊 去游泳';
 }
 
 function clearWalkDestination() {
@@ -1003,7 +1222,7 @@ const fmt = (t) => { const d = new Date(t); return `${String(d.getHours()).padSt
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function renderPanel() {
   const a = S.act, mins = Math.round((S.now - a.since) / 60000), th = S.thoughts[0];
-  if (cityOpen) cityMap.sync(S, modeFor(S.now));
+  if (cityOpen) cityMap.sync(S, currentModeFor(S.now), effectiveWeather(S.weather));
   $('emo').textContent = a.emoji;
   const label = a.id === 'playfeibi'
     ? (friendPlay?.started ? '和菲比啾比聊天' : S.roommateChatFinished || a.since === finishedFriendEvent ? '刚和菲比啾比聊完' : '在客厅等菲比啾比')
@@ -1013,7 +1232,9 @@ function renderPanel() {
   $('sub').textContent = careScene && !ward.visible ? `小屋剧情 · ${careScene.beat.label}` : WARD_PREVIEW ? '可拖动转动视角，点「返回小屋」退出预览' : S.healthStory
     ? `小屋剧情 · ${S.healthStory.summary} · 预计 ${fmt(S.healthStory.until)} 结束当前阶段`
     : `${a.room} · ${fmt(a.since)} 开始，${mins} 分钟了` + (a.id === 'sleep' && a.until ? ` · 大概 ${fmt(a.until)} 醒` : '');
-  for (const id of ['walkBtn', 'swimBtn']) $(id).disabled = careActivity(a.id) || !!awayScene;
+  for (const id of ['walkBtn', 'goSwim']) $(id).disabled = careActivity(a.id) || !!awayScene;
+  const pianoBtn = $('goPiano');
+  if (pianoBtn && !pianoBtn.dataset.busy) pianoBtn.disabled = careActivity(a.id) || !!awayScene;
   $('livingBtn').disabled = (ward.visible || !!awayScene || !!careScene) && !WARD_PREVIEW;
   if (WARD_PREVIEW) $('livingBtn').textContent = '返回小屋';
   $('viewBtn').textContent = awayScene ? awayScene.label || '工作室全景' : ward.visible ? '🏥 病房全景' : careScene ? '客厅镜头' : '🏠 全景';
@@ -1042,7 +1263,7 @@ function renderPanel() {
     const agenda = S.leisure?.agenda;
     $('neighbors').hidden = !neighborhood && !agenda;
     $('neighborNotes').innerHTML = (agenda ? `<li><strong>今天的外出安排</strong><div class="small">${esc(agenda.text)}</div></li>` : '')
-      + contacts.map(person => `<li><strong>${esc(person.name)}</strong> <span class="chip">${esc(person.relationship)}</span><div class="small">${esc(person.place)} · 见过 ${person.visits} 次 · 上次聊${esc(person.topic)}</div></li>`).join('')
+      + contacts.map(person => `<li><strong>${esc(person.name)}</strong> <span class="chip">${esc(person.relationship)}</span><div class="small">${esc(person.place)} · 见过 ${esc(person.visits)} 次 · 上次聊${esc(person.topic)}</div></li>`).join('')
       + (neighborhood?.garden ? `<li>🌼 ${esc(neighborhood.garden)}</li>` : '')
       + (neighborhood?.book ? `<li>📚 ${esc(neighborhood.book)}</li>` : '')
       + (neighborhood && !contacts.length ? '<li class="small">附近有面包店、社区花园和图书室。去过以后，认识的人和做过的事会记在这里。</li>' : '');
@@ -1050,25 +1271,35 @@ function renderPanel() {
   $('foot').textContent = (S.lanUrls && S.lanUrls.length ? `手机（同一个 Wi-Fi）打开：${S.lanUrls.join(' 或 ')} · ` : '') + `作息：${S.schedule.bedtime} 睡 · ${S.schedule.wakeup} 起 · 今天想了 ${S.day.thoughts || 0} 次 · 主动找主人 ${S.day.proactive || 0}/${S.schedule.proactivePerDay} · 下次想事约 ${S.nextThinkIn} 分钟后`;
   const b = $('bubble'); const showTh = th && !S.healthStory && (!SHARE || S.shareThought);
   const story = (a.leisure || a.career)?.lines, storyLine = story?.[Math.floor(char.t / 5) % story.length];
-  b.querySelector('.tx').textContent = storyLine || (careScene && !ward.visible ? careScene.beat.line : walkDestination || swimming || poolMotion ? $('lbl').textContent : showTh ? (th.text.length > 54 ? th.text.slice(0, 54) + '…' : th.text) : label);
-  if ($('ttime')) $('ttime').textContent = fmt(S.now); b.querySelector('.tg').textContent = $('emo').textContent;
+  setBubbleText(storyLine || (careScene && !ward.visible ? careScene.beat.line : walkDestination || swimming || poolMotion ? $('lbl').textContent : showTh ? (th.text.length > 54 ? th.text.slice(0, 54) + '…' : th.text) : label));
+  const emoText = $('emo').textContent;
+  if ($('ttime')) $('ttime').textContent = fmt(S.now);
+  if (b.querySelector('.tg').textContent !== emoText) { b.querySelector('.tg').textContent = emoText; bubbleHalf = 0; }
 }
 const head = new THREE.Vector3();
+let lastBubbleText = '', bubbleHalf = 0;
+function setBubbleText(txt) {
+  if (txt === lastBubbleText) return;
+  lastBubbleText = txt;
+  $('bubble').querySelector('.tx').textContent = txt;
+  bubbleHalf = 0;
+}
 function placeBubble() {
   const b = $('bubble'); if (!S || !char.model) { b.style.display = 'none'; return; }
   if (friendPlay?.started) {
     const turn = friendPlay.turn;
     if (turn?.speaker !== 'whale') { b.style.display = 'none'; return; }
-    b.querySelector('.tx').textContent = turn.line;
+    setBubbleText(turn.line);
   }
   if ((S.act.leisure || S.act.career)?.lines?.length) {
     const lines = (S.act.leisure || S.act.career).lines;
-    b.querySelector('.tx').textContent = lines[Math.floor(char.t / 5) % lines.length];
+    setBubbleText(lines[Math.floor(char.t / 5) % lines.length]);
   }
   char.bones.headx.getWorldPosition(head); head.y += friendPlay?.started || careScene && !ward.visible ? .58 : .95; head.project(camera);
   if (head.z > 1 || Math.abs(head.x) > 1 || Math.abs(head.y) > 1) { b.style.display = 'none'; return; }
   b.style.display = '';
-  const half = b.offsetWidth / 2;
+  if (!bubbleHalf) bubbleHalf = b.offsetWidth / 2;
+  const half = bubbleHalf;
   b.style.left = THREE.MathUtils.clamp((head.x * .5 + .5) * Wd, half + 8, Wd - half - 8) + 'px';
   b.style.top = ((-head.y * .5 + .5) * Ht) + 'px';
 }
@@ -1133,7 +1364,7 @@ function previewWard() {
   };
   if (STORY_PREVIEW && !STILL && !reducedMotion.matches) beginCareScene(Q.get('scene'));
   else { ward.visible = true; changeView(fitWard); }
-  setMode(modeFor(now));
+  setMode(currentModeFor(now));
   renderPanel();
   $('panel').hidden = true;
   $('toggle').hidden = true;
@@ -1156,6 +1387,9 @@ async function poll() {
   try {
     const first = !S, wasSwimming = S?.act.id === 'swim', wasInWard = ward.visible, wasAway = awayScene, previousArea = S?.act.leisure?.area;
     S = s;
+    // 主题变了（设置页改了，或者运行时切的）就整套跟着换
+    const themeName = window.taRoomTheme || 'cyber';
+    if (themeName !== lastTheme) { lastTheme = themeName; applyTheme(); }
     showCharacter();
     if (S.feibi && !feibiLoading) feibiLoading = feibi.load().then(addFeibiCredit).catch((e) => console.warn('菲比啾比加载失败', e));
     if (feibiCredit) feibiCredit.hidden = !S.feibi;
@@ -1174,7 +1408,7 @@ async function poll() {
       clearWalkDestination(); setWalkMode(false);
       if (wasAway !== awayScene || previousArea !== S.act.leisure?.area || first) { setFollow(false); changeView(fitAway); }
       lastSpotKey = `${S.act.id}|${S.act.since}`;
-      setMode(modeFor(S.now)); renderPanel(); $('hud').classList.remove('off');
+      setMode(currentModeFor(S.now)); setWeather(effectiveWeather(S.weather)); bgm?.setAct(S.act.id); renderPanel(); $('hud').classList.remove('off');
       return;
     }
     if (wasAway) { char.workRest = false; changeView(fitLiving); }
@@ -1212,7 +1446,7 @@ async function poll() {
         }
       }
     }
-    lastSpotKey = key; setMode(modeFor(S.now)); renderPanel(); $('hud').classList.remove('off');
+    lastSpotKey = key; setMode(currentModeFor(S.now)); setWeather(effectiveWeather(S.weather)); bgm?.setAct(S.act.id); renderPanel(); $('hud').classList.remove('off');
   } catch (error) {
     console.error('小屋画面同步失败', error);
     $('lbl').textContent = '小屋在线，画面更新遇到问题';
@@ -1220,7 +1454,7 @@ async function poll() {
   }
 }
 $('thinkBtn').addEventListener('click', async () => { if (WARD_PREVIEW) return; const b = $('thinkBtn'); b.disabled = true; b.dataset.busy = '1'; b.textContent = '在想……'; try { await fetch('/api/think', { method: 'POST' }); } catch {} b.textContent = '让她现在想一下'; delete b.dataset.busy; b.disabled = false; poll(); });
-$('toggle').addEventListener('click', () => { document.body.classList.toggle('panel-off'); setTimeout(resize, 260); });
+$('toggle').addEventListener('click', () => { document.body.classList.toggle('panel-off'); setTimeout(() => resize(true), 260); });
 $('focusBtn').addEventListener('click', () => setFollow(!follow)); $('viewBtn').addEventListener('click', resetView);
 async function dispatchMapPlace(destination) {
   const response = await fetch('/api/city-dispatch', {
@@ -1236,15 +1470,15 @@ function setCityOpen(on) {
   if (on) {
     cityMap ??= createCityMap(mapRoot, renderer, {
       openScene: () => { setCityOpen(false); resetView(); }, enterPlace: enterMapPlace, dispatchPlace: dispatchMapPlace,
-      low: LOW, reducedMotion,
+      low: LOW, reducedMotion, style: isLoft() ? 'loft' : 'city',
     });
-    cityMap.sync(S, modeFor(S?.now ?? Date.now()));
+    cityMap.sync(S, currentModeFor(S?.now ?? Date.now()), effectiveWeather(S?.weather));
   }
   cityOpen = on;
   controls.enabled = !on;
   mapRoot.hidden = !on;
   document.body.classList.toggle('city-open', on);
-  resize();
+  resize(true);
   (on ? $('cityClose') : $('cityBtn')).focus({ preventScroll: true });
 }
 function enterMapPlace(kind, name) {
@@ -1255,14 +1489,14 @@ function enterMapPlace(kind, name) {
   $('cityVisit').hidden = false;
   document.body.classList.add('city-visiting');
   changeView(fitVisit);
-  resize();
+  resize(true);
   $('visitBack').focus({ preventScroll: true });
 }
 function leaveMapPlace(toMap) {
   mapVisit = null;
   $('cityVisit').hidden = true;
   document.body.classList.remove('city-visiting');
-  resize();
+  resize(true);
   resetView();
   if (toMap) setCityOpen(true);
   else $('cityBtn').focus({ preventScroll: true });
@@ -1303,7 +1537,7 @@ document.addEventListener('keydown', (event) => {
 });
 $('livingBtn')?.addEventListener('click', () => { if (WARD_PREVIEW) location.assign('/'); else if (!careScene) changeView(fitLiving); });
 $('walkBtn').addEventListener('click', () => setWalkMode(!pickingWalk));
-$('swimBtn')?.addEventListener('click', () => {
+$('goSwim')?.addEventListener('click', () => {
   if (!S || !char.model) return;
   if (!swimming && !poolMotion) { beginSwimming(); renderPanel(); return; }
   const commandSwim = S.act.id === 'swim';
@@ -1317,6 +1551,15 @@ $('swimBtn')?.addEventListener('click', () => {
   setWalkMode(false);
   renderPanel();
 });
+$('goPiano')?.addEventListener('click', () => {
+  const b = $('goPiano');
+  if (!b || b.dataset.busy) return;
+  b.dataset.busy = '1'; b.disabled = true;
+  setTimeout(() => { delete b.dataset.busy; if (!S || (!careActivity(S.act.id) && !awayScene)) b.disabled = false; }, 4000);
+  fetch('/api/force-act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: 'piano' }) })
+    .then((r) => { if (r.ok) poll(); }).catch(() => {});
+  bgm?.begin();
+});
 $('resumeBtn').addEventListener('click', () => {
   if (!S) return;
   const route = routeFromHere(spotOf(S.act), S.act.id === 'go');
@@ -1329,6 +1572,7 @@ $('resumeBtn').addEventListener('click', () => {
 });
 $('qbtn').textContent = LOW ? '画质：省电' : '画质：高'; $('qbtn').addEventListener('click', () => { try { localStorage.setItem('room3d-q', LOW ? 'high' : 'low'); } catch {} const u = new URL(location.href); u.searchParams.delete('q'); location.href = u; });
 const SHARE = !WARD_PREVIEW && Q.has('share'); if (SHARE) document.body.classList.add('share', 'panel-off');
+const bgm = STILL ? null : mountBgm();
 if (mobile || innerWidth < 900) document.body.classList.add('panel-off');
 
 // ---------- 分享截图：把画面和状态卡片画到一张图上，交给插件保存 ----------
@@ -1364,14 +1608,104 @@ async function uploadShot() {
   } catch (e) { window.__err = String(e); ping('upload', e?.message || e); }
 }
 
+// ---------- BGM：常驻《冬》，她弹钢琴时交叉淡变到《月光》 ----------
+function mountBgm() {
+  try {
+    const MAX = .60, TRACKS = { night: { src: '/r3d/vivaldi-winter.ogg', label: '维瓦尔第《冬》', en: 'Vivaldi – Winter' }, piano: { src: '/r3d/moonlight.ogg', label: '贝多芬《月光》第一乐章', en: 'Beethoven – Moonlight Sonata, 1st mvt.' } };
+    const getLs = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
+    const setLs = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+    // 曲名跟着界面语言走（和 i18n 用同一个 localStorage key）
+    const lang = getLs('ta-lang', null);
+    const en = lang === 'en' || (lang !== 'zh' && !/^zh/i.test(navigator.language || ''));
+    let on = getLs('ta-bgm', '1') !== '0';
+    let vol = parseFloat(getLs('ta-bgm-vol', '0.28'));
+    if (!(vol >= 0 && vol <= 1)) vol = .28;
+    const audio = {}; let cur = 'night', started = false;
+    for (const k of Object.keys(TRACKS)) { const a = new Audio(TRACKS[k].src); a.loop = true; a.preload = 'auto'; a.volume = 0; audio[k] = a; }
+    const targetVol = () => (on ? Math.min(MAX, Math.max(0, vol)) : 0);
+    const fadeTo = (a, target, ms) => {
+      const t0 = performance.now(), from = a.volume, id = String(Math.random());
+      a.__fade = id;
+      const step = () => {
+        if (a.__fade !== id) return;
+        const k = Math.min(1, (performance.now() - t0) / ms);
+        const v = from + (target - from) * k;
+        a.volume = Math.max(0, Math.min(1, v));
+        if (k < 1) requestAnimationFrame(step);
+      };
+      step();
+    };
+    const play = (a) => { if (!a.paused) return; const p = a.play(); if (p && p.catch) p.catch(() => { started = false; }); };
+    // 左下角：♫ 静音开关 + 音量滑杆
+    const wrap = document.createElement('div');
+    wrap.id = 'ta-bgm-wrap';
+    wrap.style.cssText = 'display:flex;align-items:center;gap:6px;width:fit-content;margin:0 0 8px;padding:4px 8px 4px 4px;border-radius:19px;border:1px solid rgba(255,255,255,.18);background:rgba(12,16,26,.72);backdrop-filter:blur(6px);pointer-events:auto';
+    const btn = document.createElement('button');
+    btn.id = 'ta-bgm-btn';
+    btn.style.cssText = 'width:28px;height:28px;border-radius:14px;border:0;background:transparent;color:#cfe3ff;font-size:14px;line-height:28px;cursor:pointer;padding:0';
+    const bar = document.createElement('input');
+    bar.type = 'range'; bar.min = '0'; bar.max = '100'; bar.step = '1';
+    bar.id = 'ta-bgm-vol';
+    bar.value = String(Math.round(vol * 100));
+    bar.style.cssText = 'width:74px;height:14px;accent-color:#8fb8ff;cursor:pointer';
+    const paint = () => {
+      const label = TRACKS[cur] ? (en ? TRACKS[cur].en : TRACKS[cur].label) : 'BGM';
+      btn.textContent = on ? '♫' : '×';
+      btn.style.opacity = on ? '1' : '.55';
+      btn.title = on ? ('BGM' + (en ? ': ' : '：') + label + (en ? ' · volume ' : ' · 音量 ') + Math.round(vol * 100) + '%') : (en ? 'BGM off' : 'BGM 关');
+      bar.style.opacity = on ? '1' : '.45';
+      bar.disabled = !on;
+    };
+    const switchTo = (kind) => {
+      if (!TRACKS[kind] || kind === cur) return;
+      const from = audio[cur], to = audio[kind];
+      cur = kind;
+      paint();
+      if (!started) return;
+      fadeTo(from, 0, 1100); setTimeout(() => { if (from.volume <= .001) from.pause(); }, 1300);
+      play(to); fadeTo(to, targetVol(), 1400);
+    };
+    const begin = () => {
+      if (started || !on) return;
+      started = true;
+      const a = audio[cur];
+      play(a); fadeTo(a, targetVol(), 4000);
+    };
+    // 浏览器要先有交互才让出声
+    for (const ev of ['pointerdown', 'keydown', 'touchstart']) addEventListener(ev, begin, { passive: true });
+    for (const k of Object.keys(audio)) audio[k].addEventListener('canplay', () => { if (k === cur && on && document.visibilityState === 'visible') setTimeout(begin, 600); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') { for (const k of Object.keys(audio)) audio[k].pause(); }
+      else if (on && started) { const a = audio[cur]; play(a); fadeTo(a, targetVol(), 600); }
+    });
+    paint();
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation(); on = !on; setLs('ta-bgm', on ? '1' : '0');
+      if (on) { started = false; begin(); } else { for (const k of Object.keys(audio)) audio[k].pause(); }
+      paint();
+    });
+    bar.addEventListener('input', (ev) => {
+      ev.stopPropagation();
+      vol = Math.max(0, Math.min(1, parseFloat(bar.value) / 100));
+      setLs('ta-bgm-vol', String(vol));
+      const a = audio[cur]; if (started) { a.__fade = ''; a.volume = targetVol(); }
+      paint();
+    });
+    bar.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    wrap.appendChild(btn); wrap.appendChild(bar);
+    const walk = document.getElementById('walkControls'), walkBtns = document.getElementById('btns');
+    if (walk && walkBtns) walk.insertBefore(wrap, walkBtns); else document.body.appendChild(wrap);
+    return { setAct(id) { switchTo(id === 'piano' ? 'piano' : 'night'); }, begin };
+  } catch (e) { console.warn('ta-bgm', e); return null; }
+}
 // ---------- 循环 ----------
 const clock = new THREE.Clock(); let nf = 0, running = true, rafId = 0;
 document.addEventListener('visibilitychange', () => { if (STILL) return; running = !document.hidden; if (running) { clock.getDelta(); cancelAnimationFrame(rafId); frame(); } });
 function frame() {
   if (!running) return;
   const dt = Math.min(clock.getDelta(), .05), t = clock.elapsedTime;
-  if (STILL && window.__ready && !window.__warm) { window.__warm = 1; if (!swimming) path = []; for (let i = 0; i < 90; i++) { stepWalk(1 / 30); syncChar(); char.update(1 / 30); stepFollow(1 / 30); controls.update(); } }
-  animateCareScene(dt); stepWalk(dt); updateFriendPlay(dt); syncChar(); stepCat(dt); K.tick(dt, t); char.update(dt); stepFollow(dt); controls.update(); final.uniforms.time.value = t; shafts.tick(t);
+  if (STILL && window.__ready && !window.__warm) { window.__warm = 1; if (!swimming) path = []; for (let i = 0; i < 90; i++) { stepWalk(1 / 30); syncChar(); char.update(1 / 30); K.tick(1 / 30, i / 30); updateRipples(1 / 30); stepFollow(1 / 30); controls.update(); } }
+  animateCareScene(dt); stepWalk(dt); updateFriendPlay(dt); syncChar(); stepCat(dt); K.tick(dt, t); char.update(dt); stepFollow(dt); controls.update(); updateRipples(dt); final.uniforms.time.value = t; shafts.tick(t);
   updateFeibi(dt);
   if (cityOpen) cityMap.draw(t);
   else if (mapVisit) renderMapVisit();
@@ -1381,6 +1715,8 @@ function frame() {
 }
 (async () => {
   L = await (await fetch('/api/layout')).json();
+  room.roomThemeFromLayout(L?.theme);
+  if (lastTheme === null) applyTheme();
   ping('model');
   try {
     if (L?.avatar === 'dfy') await char.load();
@@ -1388,8 +1724,17 @@ function frame() {
   } catch (e) { console.warn('模型没加载到', e); if (PING) throw new Error('角色模型加载失败：' + (e?.message || e)); }
   if (WARD_PREVIEW) previewWard();
   else { await poll(); if (STILL) await feibiLoading; setInterval(poll, 5000); }
-  $('loading').remove(); window.__ready = true; resize(); ping('render');
+  if (STILL) await theme.ready();
+  $('loading').remove(); window.__ready = true; resize(true); ping('render');
+  if ((Q.get('map') === '1' || Q.get('map') === 'true') && !WARD_PREVIEW) setCityOpen(true);
   if (Q.has('follow')) setFollow(true); // ?follow=1：一打开就看着她
-  if (Q.has('navdbg')) window.__nav = { nav, solid, planPath, PLACES, spotOf, scene, THREE, get char() { return char; }, feibi, room, startFriendPlay, updateFriendPlay, syncChar, getFriendPlay: () => friendPlay, camera, getPath: () => path, getPos: () => pos, L, controls, camTick: (dt) => { stepFollow(dt); controls.update(); }, cat, catNav, catSolid, C, planCat, catTarget, stepCat, surfaceY, CAT_AT, stairLandings, step: (dt) => { stepWalk(dt); syncChar(); char.update(dt); }, setPath: (p, from) => { path = p; activityReached = false; if (from) pos = { ...from }; } };
+  if (Q.has('navdbg')) window.__nav = {
+    nav, solid, planPath, PLACES, spotOf, scene, THREE, get char() { return char; }, feibi, room, startFriendPlay, updateFriendPlay, syncChar,
+    getFriendPlay: () => friendPlay, camera, getPath: () => path, getPos: () => pos, L, controls, camTick: (dt) => { stepFollow(dt); controls.update(); },
+    cat, catNav, catSolid, C, planCat, catTarget, stepCat, surfaceY, CAT_AT, stairLandings,
+    step: (dt) => { stepWalk(dt); syncChar(); char.update(dt); }, setPath: (p, from) => { path = p; activityReached = false; if (from) pos = { ...from }; },
+    setWeather: (w) => { manualWeather = w; setWeather(w); if (cityOpen && cityMap) cityMap.sync(S, currentModeFor(S?.now ?? Date.now()), w); },
+    getWeather: () => WEATHER, setMode, applyLighting, exterior, getCityMap: () => cityMap, setCityOpen, ripples, theme,
+  };
 })().catch((e) => { $('loading').textContent = '加载失败：' + (e?.message || e); window.__err = String(e); ping('load', e?.message || e); });
 frame();

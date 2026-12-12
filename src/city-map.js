@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildCityScenery } from './city-scenery.js';
 
-const places = {
+export const places = {
   home:     { name: '大肥鱼的小屋', icon: '⌂', x: -17, z: 29, h: 16 },
   bakery:   { name: '面包店', icon: '🥐', x: -47, z: 0, h: 4.5, note: '阿棠守着柜台，大肥鱼会来挑面包、聊两句。' },
   garden:   { name: '社区花园', icon: '🌼', x: 17, z: 0, h: 2, note: '小满常来照料花圃，大肥鱼的金盏菊也种在这里。' },
@@ -19,6 +19,14 @@ const places = {
   gym:      { name: '健身房', icon: '🏃', x: 48, z: -29, h: 6, note: '可以做轻量拉伸，也可以在跑步机上走一会儿。' },
   hospital: { name: '医院', icon: '✚', x: -47, z: -29, h: 9, note: '大肥鱼住院休养时，可以从这里找到她。' },
 };
+
+// 天气只在 condition / intensity / cloud / wind 变化时才重新应用。
+function sameWeather(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.condition === b.condition && a.intensity === b.intensity && a.cloud === b.cloud
+    && a.wind?.dir === b.wind?.dir && a.wind?.speed === b.wind?.speed;
+}
 
 function locate(state) {
   const act = state?.act, leisure = act?.leisure;
@@ -47,8 +55,15 @@ function routeBetween(from, to) {
   return route;
 }
 
-export function createCityMap(root, renderer, { openScene, enterPlace, dispatchPlace, low, reducedMotion }) {
-  const { scene, setMode, update } = buildCityScenery(places, { low });
+export function createCityMap(root, renderer, { openScene, enterPlace, dispatchPlace, low, reducedMotion, style }) {
+  const scenery = buildCityScenery(places, { low, style });
+  const { scene, setMode, update, setWeather, heights } = scenery;
+  function syncStyleTitle(nextStyle) {
+    root.dataset.style = nextStyle === 'loft' ? 'loft' : 'city';
+    const title = root.querySelector('.cityHeader h2');
+    if (title) title.textContent = root.dataset.style === 'loft' ? '街区地图' : '城市地图';
+  }
+  syncStyleTitle(style);
   const camera = new THREE.OrthographicCamera(-75, 75, 48, -48, .1, 480);
   const composer = low ? null : new EffectComposer(renderer);
   if (composer) {
@@ -81,7 +96,7 @@ export function createCityMap(root, renderer, { openScene, enterPlace, dispatchP
   };
   reset();
 
-  let state = null, stateTime = 0, current = locate(null), selected = null, route = [], lengths = [], totalLength = 0, tone;
+  let state = null, stateTime = 0, current = locate(null), selected = null, route = [], lengths = [], totalLength = 0, tone, lastWeather;
   let busy = false, report = null;
   const buttons = new Map();
   const residentName = () => state?.displayName || '大肥鱼';
@@ -92,6 +107,7 @@ export function createCityMap(root, renderer, { openScene, enterPlace, dispatchP
     const icon = document.createElement('span');
     button.type = 'button';
     button.className = 'cityPin';
+    button.dataset.place = key;
     button.setAttribute('aria-label', place.name);
     button.title = place.name;
     icon.textContent = place.icon;
@@ -172,6 +188,10 @@ export function createCityMap(root, renderer, { openScene, enterPlace, dispatchP
   }
 
   return {
+    camera,
+    controls,
+    scenery,
+    reset,
     resize(width, height) {
       w = width; h = height;
       const halfHeight = Math.max(54, 81 * height / width);
@@ -182,7 +202,7 @@ export function createCityMap(root, renderer, { openScene, enterPlace, dispatchP
       camera.updateProjectionMatrix();
       composer?.setSize(width, height);
     },
-    sync(next, mode) {
+    sync(next, mode, weather) {
       state = next;
       stateTime = performance.now();
       current = locate(state);
@@ -192,14 +212,20 @@ export function createCityMap(root, renderer, { openScene, enterPlace, dispatchP
         lengths = route.slice(1).map(([x, z], i) => Math.hypot(x - route[i][0], z - route[i][1]));
         totalLength = lengths.reduce((sum, length) => sum + length, 0);
       }
-      if (mode !== tone) { setMode(mode); root.dataset.tone = mode; tone = mode; }
+      const effective = root.dataset.style === 'loft' ? mode : (mode === 'dusk' ? 'night' : mode);
+      if (effective !== tone) { setMode(effective); root.dataset.tone = effective; tone = effective; }
+      // 没带天气就沿用上一次的天气；带了就按 condition / intensity / cloud 更新。
+      if (weather !== undefined && !sameWeather(weather, lastWeather)) {
+        lastWeather = weather;
+        setWeather(weather);
+      }
       updateDetails();
     },
     draw(time) {
       update(time, !reducedMotion.matches);
       controls.update();
       camera.updateMatrixWorld();
-      for (const [key, { x, z, h: roof }] of Object.entries(places)) project(buttons.get(key), x, roof + 1.1, z - 1);
+      for (const [key, { x, z }] of Object.entries(places)) project(buttons.get(key), x, (heights[key] ?? 0) + 1.1, z - 1);
       if (current.trip) {
         const { since, until } = state.act;
         const fraction = THREE.MathUtils.clamp((state.now + performance.now() - stateTime - since) / Math.max(1, until - since), 0, 1);
@@ -211,6 +237,14 @@ export function createCityMap(root, renderer, { openScene, enterPlace, dispatchP
       }
       if (composer) composer.render();
       else renderer.render(scene, camera);
+    },
+    setStyle(style) {
+      scenery.setStyle(style);
+      syncStyleTitle(style);
+      if (tone && root.dataset.style !== 'loft' && tone === 'dusk') {
+        root.dataset.tone = 'night';
+        tone = 'night';
+      }
     },
   };
 }

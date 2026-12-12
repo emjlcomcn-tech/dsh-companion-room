@@ -60,6 +60,49 @@ export function rep(s, rx, ry = rx) {
 }
 export function rot(s) { for (const k of Object.keys(s)) { s[k].rotation = Math.PI / 2; s[k].center.set(0, 0); } return s; }
 
+// 外部 PBR 贴图（/r3d/tex-*.webp）：albedo（sRGB）+ 法线。图片加载完再上传纹理
+export function fileTex(url, rep, srgb = true) {
+  const im = new Image(), t = new THREE.Texture(im);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(rep, rep);
+  t.anisotropy = 8;
+  if (srgb) t.colorSpace = THREE.SRGBColorSpace;
+  im.onload = () => { t.needsUpdate = true; };
+  im.src = url;
+  return t;
+}
+// 一套 albedo + 法线：/r3d/<name>.webp 与 /r3d/<name>_n.webp（name 形如 tex-floor）
+export function filePbr(name, rep) {
+  return { map: fileTex('/r3d/' + name + '.webp', rep, true), normalMap: fileTex('/r3d/' + name + '_n.webp', rep, false) };
+}
+// 异步加载外部 PBR 贴图：加载完成才替换并释放旧程序化贴图，未加载前或失败时保留程序化底图
+export function applyFilePbr(entries, name, rep) {
+  const list = Array.isArray(entries) ? entries : [{ mat: entries, white: true }];
+  const load = (url, srgb, prop, setWhite) => {
+    const im = new Image();
+    im.onload = () => {
+      const tex = new THREE.Texture(im);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(rep, rep);
+      tex.anisotropy = 8;
+      if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+      const old = new Set();
+      for (const item of list) {
+        const mat = item.mat || item;
+        if (mat[prop] && mat[prop] !== tex) old.add(mat[prop]);
+        mat[prop] = tex;
+        if (setWhite && item.white !== false) mat.color.setHex(0xffffff);
+        mat.needsUpdate = true;
+      }
+      for (const t of old) { if (t?.isTexture) t.dispose(); }
+    };
+    im.src = url;
+  };
+  load('/r3d/' + name + '.webp', true, 'map', true);
+  load('/r3d/' + name + '_n.webp', false, 'normalMap', false);
+}
+
 // ---- 木头（地板 / 家具）----
 export function wood({ tone = [0.56, 0.36, 0.22], rows = 8, seed = 3, size = 1024, gap = 2, vary = 0.22, gloss = 0.34, grainStrength = 1 } = {}) {
   const w = size, h = size, rh = h / rows, r = mulberry(seed);
@@ -243,21 +286,30 @@ export function neonText(text, color, { w = 512, h = 256, fs = 180, font = '"Not
     g.shadowBlur = 0; g.strokeStyle = '#fff'; g.lineWidth = 3; g.strokeText(text, w / 2, h / 2);
   });
 }
-// 最远处的一层天际线：一排高低错落的楼影 + 星星点点的窗灯，底下一层城市雾光（夜：紫蓝；昼：淡蓝灰）
+// 最远处的一层天际线：一排高低错落的楼影 + 星星点点的窗灯，底下一层城市雾光（夜：紫蓝；黄昏：玫瑰橙；昼：淡蓝灰）
 export function skylineTex(mode, seed = 5) {
   return draw(2048, 512, (g, w, h) => {
-    const r = mulberry(seed), night = mode !== 'day';
+    const r = mulberry(seed), dusk = mode === 'dusk', night = mode === 'night';
     const sky = g.createLinearGradient(0, 0, 0, h);
     if (night) { sky.addColorStop(0, 'rgba(0,0,0,0)'); sky.addColorStop(.55, 'rgba(60,30,110,.25)'); sky.addColorStop(1, 'rgba(255,90,170,.45)'); }
+    else if (dusk) { sky.addColorStop(0, 'rgba(0,0,0,0)'); sky.addColorStop(.52, 'rgba(116,74,104,.28)'); sky.addColorStop(1, 'rgba(224,142,98,.48)'); }
     else { sky.addColorStop(0, 'rgba(0,0,0,0)'); sky.addColorStop(.6, 'rgba(190,210,235,.2)'); sky.addColorStop(1, 'rgba(225,232,240,.6)'); }
     g.fillStyle = sky; g.fillRect(0, 0, w, h);
     let x = 0;
     while (x < w) {
       const bw = 18 + r() * 70, bh = h * (.18 + Math.pow(r(), 1.6) * .75);
-      g.fillStyle = night ? `rgb(${10 + r() * 12 | 0},${10 + r() * 10 | 0},${28 + r() * 20 | 0})` : `rgb(${150 + r() * 25 | 0},${165 + r() * 25 | 0},${190 + r() * 20 | 0})`;
+      g.fillStyle = night ? `rgb(${10 + r() * 12 | 0},${10 + r() * 10 | 0},${28 + r() * 20 | 0})`
+        : dusk ? `rgb(${38 + r() * 18 | 0},${34 + r() * 14 | 0},${56 + r() * 22 | 0})`
+          : `rgb(${150 + r() * 25 | 0},${165 + r() * 25 | 0},${190 + r() * 20 | 0})`;
       g.fillRect(x, h - bh, bw, bh);
       if (r() < .25) g.fillRect(x + bw * .45, h - bh - 18 - r() * 30, 2, 40);
-      if (night) for (let yy = h - bh + 6; yy < h - 4; yy += 7) for (let xx = x + 3; xx < x + bw - 3; xx += 5) if (r() < .32) { g.fillStyle = ['#ffd9a0', '#9fd8ff', '#ffb0d8', '#fff2d6'][Math.floor(r() * 4)]; g.globalAlpha = .35 + r() * .6; g.fillRect(xx, yy, 2, 3); g.globalAlpha = 1; }
+      if (night || dusk) {
+        const winRate = night ? .32 : .18;
+        const pal = night ? ['#ffd9a0', '#9fd8ff', '#ffb0d8', '#fff2d6'] : ['#ffd9a0', '#ffc288', '#ffe9c4'];
+        for (let yy = h - bh + 6; yy < h - 4; yy += 7) for (let xx = x + 3; xx < x + bw - 3; xx += 5) if (r() < winRate) {
+          g.fillStyle = pal[Math.floor(r() * pal.length)]; g.globalAlpha = (night ? .35 : .28) + r() * (night ? .6 : .45); g.fillRect(xx, yy, 2, 3); g.globalAlpha = 1;
+        }
+      }
       x += bw + r() * 6;
     }
   });
@@ -290,9 +342,26 @@ export function envEquirect(mode) {
   return draw(1024, 512, (g, w, h) => {
     const r = mulberry(99), gr = g.createLinearGradient(0, 0, 0, h);
     if (mode === 'day') { gr.addColorStop(0, '#3f7fd6'); gr.addColorStop(.3, '#7fb3ee'); gr.addColorStop(.47, '#e8f1fb'); gr.addColorStop(.5, '#f3e6d2'); gr.addColorStop(.6, '#a08468'); gr.addColorStop(1, '#4a3a2e'); }
+    else if (mode === 'dusk') { gr.addColorStop(0, '#223154'); gr.addColorStop(.28, '#4c527a'); gr.addColorStop(.45, '#a86b76'); gr.addColorStop(.5, '#e8a26d'); gr.addColorStop(.57, '#6b4d3e'); gr.addColorStop(1, '#2e221b'); }
+    else if (mode === 'overcast') { gr.addColorStop(0, '#6f7882'); gr.addColorStop(.5, '#b4b8bb'); gr.addColorStop(.6, '#5a544d'); gr.addColorStop(1, '#2e2a26'); }
+    else if (mode === 'overcastDusk') { gr.addColorStop(0, '#2a2c3c'); gr.addColorStop(.45, '#5e5866'); gr.addColorStop(.5, '#7a6a6a'); gr.addColorStop(.6, '#3a3029'); gr.addColorStop(1, '#1e1915'); }
     else { gr.addColorStop(0, '#04050c'); gr.addColorStop(.38, '#141033'); gr.addColorStop(.5, '#5a2463'); gr.addColorStop(.56, '#1a1226'); gr.addColorStop(1, '#0a0808'); }
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
-    if (mode !== 'day') for (let i = 0; i < 260; i++) {
+    if (mode === 'overcast' || mode === 'overcastDusk') {
+      const col = mode === 'overcast' ? '#58606a' : '#3a3548';
+      for (let i = 0; i < 36; i++) {
+        const x = r() * w, y = h * (.06 + r() * .38), s = 45 + r() * 110;
+        g.globalAlpha = .12 + r() * .16; g.fillStyle = col; g.beginPath(); g.ellipse(x, y, s, s * .28, 0, 0, 7); g.fill();
+      }
+      g.globalAlpha = 1;
+      return;
+    }
+    if (mode === 'dusk') {
+      const sx = w * .18, sy = h * .44, sg = g.createRadialGradient(sx, sy, 0, sx, sy, 230);
+      sg.addColorStop(0, 'rgba(255,222,175,.95)'); sg.addColorStop(.18, 'rgba(255,176,112,.62)'); sg.addColorStop(1, 'rgba(232,140,98,0)');
+      g.fillStyle = sg; g.fillRect(0, 0, w, h * .55);
+      for (let i = 0; i < 28; i++) { const x = r() * w, y = h * (.15 + r() * .28), s = 34 + r() * 90; g.globalAlpha = .16 + r() * .2; g.fillStyle = '#f2b89a'; g.beginPath(); g.ellipse(x, y, s, s * .32, 0, 0, 7); g.fill(); }
+    } else if (mode !== 'day') for (let i = 0; i < 260; i++) {
       g.fillStyle = ['#ffb36b', '#2de2ff', '#ff3d9a', '#ffe9c4', '#8a5cff'][Math.floor(r() * 5)]; g.globalAlpha = .25 + r() * .6;
       const s = 3 + r() * 16; g.fillRect(r() * w, h * (.36 + r() * .2), s, s * (.6 + r() * 2));
     }
@@ -305,11 +374,42 @@ export function envEquirect(mode) {
     }
   });
 }
-// 背景天空：白天蓝天 + 一层层积云，夜里深紫渐变
+// 背景天空：白天蓝天 + 一层层积云，黄昏暮色渐变，夜里深紫渐变
 export function skyTex(mode) {
   return draw(1024, 1024, (g, w, h) => {
-    const r = mulberry(mode === 'day' ? 7 : 8), gr = g.createLinearGradient(0, 0, 0, h);
-    if (mode !== 'day') { [[0, '#03040a'], [.5, '#0d0b24'], [.8, '#2a1444'], [1, '#3d1a4a']].forEach(([o, c]) => gr.addColorStop(o, c)); g.fillStyle = gr; g.fillRect(0, 0, w, h); return; }
+    const r = mulberry(mode === 'day' ? 7 : mode === 'dusk' ? 11 : mode === 'overcast' ? 13 : mode === 'overcastDusk' ? 17 : 8), gr = g.createLinearGradient(0, 0, 0, h);
+    if (mode === 'night') { [[0, '#03040a'], [.5, '#0d0b24'], [.8, '#2a1444'], [1, '#3d1a4a']].forEach(([o, c]) => gr.addColorStop(o, c)); g.fillStyle = gr; g.fillRect(0, 0, w, h); return; }
+    if (mode === 'overcast') {
+      [[0, '#5d6670'], [.5, '#7d8690'], [.85, '#9aa2aa'], [1, '#a9adb0']].forEach(([o, c]) => gr.addColorStop(o, c));
+      g.fillStyle = gr; g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 28; i++) {
+        const x = r() * w, y = h * (.12 + r() * .78), rx = 120 + r() * 240, ry = 22 + r() * 48;
+        g.fillStyle = `rgba(70,78,88,${(.2 + r() * .1).toFixed(3)})`;
+        g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.fill();
+      }
+      return;
+    }
+    if (mode === 'overcastDusk') {
+      [[0, '#2f3142'], [.55, '#4c4a5c'], [1, '#6e6068']].forEach(([o, c]) => gr.addColorStop(o, c));
+      g.fillStyle = gr; g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 28; i++) {
+        const x = r() * w, y = h * (.12 + r() * .78), rx = 120 + r() * 240, ry = 22 + r() * 48;
+        g.fillStyle = `rgba(44,38,58,${(.24 + r() * .1).toFixed(3)})`;
+        g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.fill();
+      }
+      return;
+    }
+    if (mode === 'dusk') {
+      [[0, '#223154'], [.42, '#4c527a'], [.74, '#a46b78'], [1, '#e8a26d']].forEach(([o, c]) => gr.addColorStop(o, c));
+      g.fillStyle = gr; g.fillRect(0, 0, w, h);
+      const duskCloud = (cx, cy, sc) => {
+        const blobs = []; for (let i = 0; i < 14; i++) blobs.push([cx + (r() - .5) * 260 * sc, cy - Math.abs(r() - .5) * 60 * sc, (30 + r() * 55) * sc]);
+        for (const [x, y, s] of blobs) { const c = g.createRadialGradient(x, y + s * .3, 0, x, y + s * .3, s); c.addColorStop(0, 'rgba(88,74,110,.45)'); c.addColorStop(1, 'rgba(88,74,110,0)'); g.fillStyle = c; g.fillRect(x - s, y - s, s * 2, s * 2.2); }
+        for (const [x, y, s] of blobs) { const c = g.createRadialGradient(x, y - s * .15, 0, x, y, s); c.addColorStop(0, 'rgba(255,204,168,.62)'); c.addColorStop(.65, 'rgba(232,164,146,.32)'); c.addColorStop(1, 'rgba(216,144,132,0)'); g.fillStyle = c; g.fillRect(x - s, y - s, s * 2, s * 2); }
+      };
+      for (let i = 0; i < 7; i++) duskCloud(r() * w, h * (.45 + r() * .4), .45 + r() * .65);
+      return;
+    }
     [[0, '#2f6fd0'], [.45, '#6fa6ea'], [.78, '#b7d6f5'], [1, '#f4e9da']].forEach(([o, c]) => gr.addColorStop(o, c)); g.fillStyle = gr; g.fillRect(0, 0, w, h);
     // 积云：一团团软圆叠出来，底部压一点蓝灰阴影，顶部提亮
     const cloud = (cx, cy, sc) => {
@@ -329,4 +429,205 @@ export function rainStreaks(seed = 3) {
     g.fillStyle = 'rgba(230,240,255,.5)'; g.beginPath(); g.arc(r() * 256, r() * 512, .8 + r() * 1.6, 0, 7); g.fill();
   }
   return T(c, { srgb: true });
+}
+
+// ---- 阁楼街区（无 DOM 时返回空贴图，Node 测试不碰 document）----
+function clampEdge(t) { t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; return t; }
+function horizonWrap(t) {
+  t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping; t.repeat.set(6, 1); return t;
+}
+
+export function loftWindowTex() {
+  if (typeof document === 'undefined') return { map: null, emissiveMap: null };
+  const S = 64, F = 4, M = 3, mid = (S - M) >> 1;
+  const panes = [
+    [F, F, mid - F, mid - F],
+    [mid + M, F, S - F - (mid + M), mid - F],
+    [F, mid + M, mid - F, S - F - (mid + M)],
+    [mid + M, mid + M, S - F - (mid + M), S - F - (mid + M)],
+  ];
+  const map = draw(S, S, (g) => {
+    const sky = g.createLinearGradient(0, 0, 0, S);
+    sky.addColorStop(0, '#3d5168'); sky.addColorStop(1, '#2d3b4e');
+    g.fillStyle = sky; g.fillRect(0, 0, S, S);
+    g.fillStyle = '#f4f1ea';
+    g.fillRect(0, 0, S, F); g.fillRect(0, S - F, S, F); g.fillRect(0, 0, F, S); g.fillRect(S - F, 0, F, S);
+    g.fillRect(mid, F, M, S - F * 2); g.fillRect(F, mid, S - F * 2, M);
+  });
+  const emissiveMap = draw(S, S, (g) => {
+    g.fillStyle = '#000000'; g.fillRect(0, 0, S, S);
+    for (const [x, y, pw, ph] of panes) {
+      const cx = x + pw / 2, cy = y + ph / 2;
+      const rad = g.createRadialGradient(cx, cy, 1, cx, cy, Math.max(pw, ph) * .75);
+      rad.addColorStop(0, '#fff3d6'); rad.addColorStop(1, '#f3e2b8');
+      g.fillStyle = rad; g.fillRect(x, y, pw, ph);
+    }
+  });
+  return { map: clampEdge(map), emissiveMap: clampEdge(emissiveMap) };
+}
+
+export function loftSlateRoofTex() {
+  if (typeof document === 'undefined') return { map: null, normalMap: null, roughnessMap: null };
+  const w = 256, h = 256, courses = 8, shingles = 4, ch = h / courses, sw = w / shingles;
+  const rnd = mulberry(47), grain = fbm(w, h, 8, 8, 3, 51), tones = new Float32Array(courses * shingles);
+  for (let i = 0; i < tones.length; i++) tones[i] = .75 + rnd() * .17;
+  const H = new Float32Array(w * h), R = new Float32Array(w * h);
+  const col = bake(w, h, (x, y, i, o) => {
+    const row = Math.floor(y / ch), xo = (row % 2 ? x + sw / 2 : x), colI = Math.floor(xo / sw) % shingles;
+    const lx = xo % sw, ly = y % ch, seam = Math.min(lx, sw - lx) < 1.25;
+    let v = tones[row * shingles + colI] * (.985 + .03 * (grain[i] - .5));
+    v = Math.min(.92, Math.max(.75, v));
+    if (ly < 2 || seam) v *= .9;
+    o[0] = o[1] = o[2] = v;
+    H[i] = (ly < 4 ? (ly / 4) * .62 : .74) * (seam ? .45 : 1) + .1 * grain[i];
+    R[i] = .72 + .18 * grain[i];
+  });
+  return set(col, H, R, w, h, 2.6);
+}
+
+export function loftSidingTex() {
+  if (typeof document === 'undefined') return { map: null, roughnessMap: null };
+  const w = 256, h = 256, pitch = 16;
+  const plaster = fbm(w, h, 6, 6, 4, 29), fine = fbm(w, h, 48, 12, 2, 37), R = new Float32Array(w * h);
+  const col = bake(w, h, (x, y, i, o) => {
+    const ly = y % pitch, groove = ly < 2 ? (2 - ly) / 2 : 0;
+    const soft = .5 + .5 * Math.sin((y / pitch) * Math.PI * 2);
+    let v = .93 + (plaster[i] - .5) * .06 + (fine[i] - .5) * .03 + (soft - .5) * .04 - groove * .045;
+    o[0] = o[1] = o[2] = Math.min(.98, Math.max(.88, v));
+    R[i] = .84 + .11 * fine[i];
+  });
+  return { map: T(col, { srgb: true }), roughnessMap: T(grayCanvas(R, w, h)) };
+}
+
+export function loftWetPuddleTex() {
+  const w = 256, h = 256, n = fbm(w, h, 5, 5, 4, 73), data = new Uint8Array(w * h * 4);
+  for (let i = 0; i < n.length; i++) {
+    const t = n[i];
+    let m = (t - .62) / (.74 - .62);
+    m = Math.max(0, Math.min(1, m)); m = m * m * (3 - 2 * m);
+    const v = (.75 + .20 * t) * (1 - m) + (.08 + .12 * t) * m;
+    const b = Math.max(0, Math.min(255, Math.round(v * 255))), k = i * 4;
+    data[k] = data[k + 1] = data[k + 2] = b; data[k + 3] = 255;
+  }
+  const tex = new THREE.DataTexture(data, w, h);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.magFilter = THREE.LinearFilter; tex.minFilter = THREE.LinearFilter;
+  tex.colorSpace = THREE.LinearSRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export function loftWetStreakTex() {
+  if (typeof document === 'undefined') return null;
+  const w = 128, h = 256, r = mulberry(81);
+  return clampEdge(draw(w, h, (g) => {
+    g.beginPath();
+    g.moveTo(w * .2, 0); g.bezierCurveTo(w * .16, h * .32, w * .4, h * .7, w * .46, h);
+    g.lineTo(w * .54, h); g.bezierCurveTo(w * .6, h * .7, w * .84, h * .32, w * .8, 0); g.closePath();
+    const vg = g.createLinearGradient(w * .5, 0, w * .5, h);
+    vg.addColorStop(0, 'rgba(255,244,220,.96)'); vg.addColorStop(.2, 'rgba(255,214,150,.7)');
+    vg.addColorStop(.55, 'rgba(255,176,96,.32)'); vg.addColorStop(1, 'rgba(255,160,70,0)');
+    g.fillStyle = vg; g.fill();
+    g.globalCompositeOperation = 'destination-out';
+    for (let y = 0; y < h; y++) {
+      const band = .5 + .5 * Math.sin(y * .9), a = (y % 3 === 0 ? .42 : .1) * (.4 + band * .6) * (.65 + r() * .35);
+      g.fillStyle = `rgba(0,0,0,${a.toFixed(3)})`;
+      const inset = (y / h) * 20;
+      g.fillRect(inset, y, w - inset * 2, 1);
+    }
+    g.globalCompositeOperation = 'source-over';
+    for (let y = 0; y < h; y += 2) {
+      if (r() < .42) continue;
+      const fade = Math.pow(1 - y / h, 1.35);
+      g.fillStyle = `rgba(255,236,200,${(.04 + .18 * fade).toFixed(3)})`;
+      const inset = 18 + (1 - fade) * 26 + r() * 12;
+      g.fillRect(inset, y, (w - inset * 2) * (.35 + r() * .65), 1);
+    }
+  }));
+}
+
+export function loftGlowPoolTex() {
+  if (typeof document === 'undefined') return null;
+  return clampEdge(draw(128, 128, (g, s) => {
+    const rad = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
+    rad.addColorStop(0, 'rgba(255,220,150,0.85)'); rad.addColorStop(1, 'rgba(255,180,90,0)');
+    g.fillStyle = rad; g.fillRect(0, 0, s, s);
+  }));
+}
+
+export function loftGrateTex() {
+  if (typeof document === 'undefined') return null;
+  return clampEdge(draw(128, 64, (g, w, h) => {
+    g.fillStyle = '#1a1f26'; g.fillRect(0, 0, w, h);
+    g.fillStyle = '#0c0f14';
+    for (let x = 8; x < w - 6; x += 10) g.fillRect(x, 6, 4, h - 12);
+    g.fillStyle = '#2a2f36';
+    g.fillRect(0, 0, w, 5); g.fillRect(0, h - 5, w, 5); g.fillRect(0, 0, 5, h); g.fillRect(w - 5, 0, 5, h);
+  }));
+}
+
+export function loftHorizonTex(seed = 19) {
+  if (typeof document === 'undefined') return { day: null, night: null };
+  const W = 1024, H = 128, r = mulberry(seed), houses = [];
+  let x = r() * 16;
+  while (x < W) {
+    const bw = 42 + r() * 68, peakY = H * (.28 + r() * .1), eaveY = peakY + 14 + r() * 16;
+    houses.push({
+      x, bw, peakY, eaveY, chimney: r() < .62, chimX: 8 + r() * (bw - 18),
+      win: r() < .5, win2: r() < .22,
+    });
+    x += bw + 16 + r() * 40;
+  }
+  const trees = [];
+  const rt = mulberry(seed + 11), cols = ['#3c4e3e', '#4a5d4a', '#3c4e3e'];
+  for (let layer = 0; layer < 3; layer++) {
+    let tx = -12;
+    while (tx < W + 12) {
+      const reach = .35 + (layer / 2) * .18 + rt() * .16;
+      const rad = 12 + layer * 6 + rt() * 16, top = H * (1 - Math.min(.7, reach));
+      trees.push({ x: tx, rad, cy: top + rad * .82, col: cols[layer] });
+      tx += rad * (.62 + rt() * .55);
+    }
+  }
+  const paintAt = (fn) => { fn(0); fn(-W); fn(W); };
+  const day = draw(W, H, (g) => {
+    const roofs = ['#49525c', '#3e4854', '#525c68'];
+    paintAt((dx) => {
+      for (const hs of houses) {
+        const x0 = hs.x + dx;
+        g.fillStyle = roofs[(hs.x / 20 | 0) % roofs.length];
+        g.beginPath(); g.moveTo(x0, hs.eaveY); g.lineTo(x0 + hs.bw / 2, hs.peakY); g.lineTo(x0 + hs.bw, hs.eaveY); g.closePath(); g.fill();
+        g.fillRect(x0 + 2, hs.eaveY, hs.bw - 4, 8);
+        if (hs.chimney) g.fillRect(x0 + hs.chimX, hs.peakY + 2, 3, 9);
+      }
+    });
+    paintAt((dx) => {
+      for (const tr of trees) {
+        g.fillStyle = tr.col; g.beginPath(); g.arc(tr.x + dx, tr.cy, tr.rad, 0, 7); g.fill();
+        g.beginPath(); g.arc(tr.x + dx + tr.rad * .36, tr.cy + tr.rad * .12, tr.rad * .82, 0, 7); g.fill();
+      }
+    });
+    g.fillStyle = '#3c4e3e'; g.fillRect(0, H * .7, W, H * .3 + 1);
+    g.globalCompositeOperation = 'destination-in';
+    const ag = g.createLinearGradient(0, 0, 0, H);
+    ag.addColorStop(0, 'rgba(0,0,0,0)'); ag.addColorStop(.12, 'rgba(0,0,0,.2)');
+    ag.addColorStop(.24, 'rgba(0,0,0,.62)'); ag.addColorStop(.35, 'rgba(0,0,0,1)'); ag.addColorStop(1, 'rgba(0,0,0,1)');
+    g.fillStyle = ag; g.fillRect(0, 0, W, H);
+  });
+  const night = draw(W, H, (g) => {
+    const haze = g.createLinearGradient(0, H * .78, 0, H);
+    haze.addColorStop(0, 'rgba(255,186,110,0)'); haze.addColorStop(1, 'rgba(255,176,90,.2)');
+    g.fillStyle = haze; g.fillRect(0, H * .78, W, H * .22);
+    const pal = ['#ffd48a', '#ffbe6b', '#fff0c4'];
+    paintAt((dx) => {
+      houses.forEach((hs, i) => {
+        if (!hs.win) return;
+        const wy = hs.peakY + (hs.eaveY - hs.peakY) * .58;
+        g.fillStyle = pal[i % pal.length];
+        g.fillRect(hs.x + dx + hs.bw * .5 - 1, wy, 2, 3);
+        if (hs.win2) { g.fillStyle = pal[(i + 1) % pal.length]; g.fillRect(hs.x + dx + hs.bw * .28, wy + 1, 2, 3); }
+      });
+    });
+  });
+  return { day: horizonWrap(day), night: horizonWrap(night) };
 }

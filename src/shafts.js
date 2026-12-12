@@ -9,7 +9,7 @@ export function buildShafts(scene, wins, sunDir, bounds) {
   const ray = new THREE.Ray(new THREE.Vector3(), d);
   const exit = new THREE.Vector3();
   const maxTravel = (p, stopY) => {
-    const floor = (p.y - stopY) / -d.y;
+    const floor = d.y < -1e-4 ? (p.y - stopY) / -d.y : 100;
     const outside = bounds && ray.set(p, d).intersectBox(bounds, exit);
     return Math.max(0, outside ? Math.min(floor, p.distanceTo(exit)) : floor);
   };
@@ -48,12 +48,12 @@ export function buildShafts(scene, wins, sunDir, bounds) {
   const pg = new THREE.BufferGeometry(); pg.setAttribute('position', new THREE.Float32BufferAttribute(base.slice(), 3));
   const ph = new Float32Array(pts.length); for (let i = 0; i < ph.length; i++) ph[i] = Math.random() * 100; pg.setAttribute('aPh', new THREE.Float32BufferAttribute(ph, 1));
   const dustMat = new THREE.ShaderMaterial({
-    uniforms: { uT: { value: 0 }, uI: { value: .55 } },
+    uniforms: { uT: { value: 0 }, uI: { value: .55 }, uColor: { value: new THREE.Color(1.0, .9, .72) } },
     vertexShader: `attribute float aPh; uniform float uT; varying float vA;
       void main(){ vec3 p=position+vec3(sin(uT*.21+aPh)*.06, sin(uT*.13+aPh*1.7)*.05, cos(uT*.17+aPh)*.06);
         vec4 mv=modelViewMatrix*vec4(p,1.); gl_Position=projectionMatrix*mv; vA=.5+.5*sin(uT*.7+aPh*3.);
         gl_PointSize=(.8+fract(aPh)*1.)*(20./-mv.z); }`,
-    fragmentShader: `uniform float uI; varying float vA; void main(){ float r=length(gl_PointCoord-.5); if(r>.5) discard; gl_FragColor=vec4(vec3(1.,.9,.72)*uI*vA*(1.-r*2.),1.); }`,
+    fragmentShader: `uniform float uI; uniform vec3 uColor; varying float vA; void main(){ float r=length(gl_PointCoord-.5); if(r>.5) discard; gl_FragColor=vec4(uColor*uI*vA*(1.-r*2.),1.); }`,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
   });
   const dust = new THREE.Points(pg, dustMat); dust.frustumCulled = false; dust.userData.noAO = true; g.add(dust);

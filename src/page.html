@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>小屋</title>
 <style>
-:root{--bg:#07080f;--card:rgba(16,18,30,.78);--line:rgba(255,255,255,.1);--tx:#e8eaf4;--mut:#9aa0b8;--acc:#ff6fb5;--cy:#2de2ff}
+:root{--bg:#07080f;--card:rgba(16,18,30,.78);--line:rgba(255,255,255,.1);--tx:#e8eaf4;--mut:#9aa0b8;--acc:#ff6fb5;--cy:#2de2ff;--panel-w:360px}
 *{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:14px/1.55 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;overflow:hidden}
 #app{display:flex;height:100%}#stage{position:relative;flex:1;min-width:0;height:100%}#stage canvas{display:block;touch-action:none}
 #hud{position:absolute;left:14px;top:14px;max-width:min(340px,calc(100% - 28px));background:var(--card);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;padding:10px 14px}
@@ -21,8 +21,8 @@
 #walkHint{width:fit-content;max-width:100%;margin:0 0 8px;padding:6px 10px;border-radius:8px;background:var(--card);border:1px solid var(--line);font-size:13px}
 button,a.btn{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 12px;cursor:pointer;text-decoration:none;backdrop-filter:blur(10px)}button:hover,a.btn:hover{border-color:var(--cy)}button:disabled{opacity:.5;cursor:default}
 #toggle{position:absolute;right:14px;top:14px}button.on{border-color:var(--acc);color:#ffc2de;background:rgba(255,111,181,.16)}
-#panel{width:360px;height:100%;overflow:auto;background:#0d0f1a;border-left:1px solid var(--line);padding:16px;transition:margin .25s}
-body.panel-off #panel{margin-right:-360px}
+#panel{width:var(--panel-w);height:100%;overflow:auto;background:#0d0f1a;border-left:1px solid var(--line);padding:16px;transition:margin .25s}
+body.panel-off #panel{margin-right:calc(var(--panel-w) * -1)}
 h3{margin:16px 0 8px;font-size:13px;color:var(--mut);font-weight:600;letter-spacing:.04em}h3:first-child{margin-top:0}
 .thought{font-size:15px}.meta{margin-top:6px;display:flex;flex-wrap:wrap;gap:5px}.small{color:var(--mut);font-size:12px}
 #needs{display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px;align-items:center}.bar{height:7px;border-radius:9px;background:rgba(255,255,255,.08);overflow:hidden}.bar i{display:block;height:100%;background:var(--cy);border-radius:9px}.bar i.mid{background:#ffd166}.bar i.low{background:#ff5a6e}.num{color:var(--mut);font-variant-numeric:tabular-nums;font-size:12px}
@@ -35,10 +35,13 @@ body.share #panel,body.share #walkControls,body.share #toggle,body.share #loadin
 body.share #title{display:block}body.share #hud{top:auto;bottom:16px}
 #cityMap[hidden],#cityMap [hidden],#cityBtn[hidden]{display:none}
 body.city-open :is(#panel,#hud,#toggle,#walkControls,#bubble,#feibiBubble),body.city-visiting :is(#panel,#hud,#toggle,#walkControls,#bubble,#feibiBubble,#careFade){display:none!important}
+body.city-open #ta-bgm-wrap,body.city-visiting #ta-bgm-wrap,body.share #ta-bgm-wrap{display:none!important}
 #cityMap{position:absolute;inset:0;z-index:8;overflow:hidden;--map-card:rgba(12,19,35,.88);--map-edge:#becff53b;--map-glow:#88d5ea;color:#f0f4ff;pointer-events:none}
 #cityMap[data-tone=night]{--map-card:rgba(9,12,27,.91);--map-edge:#838ebc65;--map-glow:#97ebfa}
+#cityMap[data-tone=dusk]{--map-card:rgba(28,22,38,.88);--map-edge:#f0be9c4a;--map-glow:#f5b47c}
 .citySurface,.cityLabels{position:absolute;inset:0}.citySurface{pointer-events:auto;touch-action:none;cursor:grab;background:radial-gradient(ellipse at 52% 48%,transparent 42%,#141d303a 100%)}.citySurface:active{cursor:grabbing}
 #cityMap[data-tone=night] .citySurface{background:radial-gradient(ellipse at 53% 48%,transparent 39%,#070a1b53 100%)}
+#cityMap[data-tone=dusk] .citySurface{background:radial-gradient(ellipse at 52% 48%,transparent 40%,#2a192944 100%)}
 .cityHeader,.cityTools,.cityDetail{position:absolute;background:var(--map-card);border:1px solid var(--map-edge);box-shadow:0 7px 24px #0b102e52;border-radius:12px;backdrop-filter:blur(10px)}
 .cityHeader{left:14px;top:14px;padding:10px 14px;max-width:calc(100% - 190px);border-left-color:var(--map-glow)}.cityHeader h2{font-size:19px;margin:0 0 2px}.cityStatus{color:#d3e6f3;font-size:13px}
 .cityAgenda{margin-top:5px;color:#a6e0ea;font-size:12px}
@@ -52,8 +55,45 @@ body.city-open :is(#panel,#hud,#toggle,#walkControls,#bubble,#feibiBubble),body.
 #cityVisit{position:absolute;z-index:8;left:14px;top:14px;max-width:calc(100% - 28px);padding:9px 12px;border:1px solid #becff55a;border-radius:12px;background:var(--card);backdrop-filter:blur(10px)}
 #cityVisitName{font-size:16px;font-weight:700;margin:0 0 5px}#cityVisit button + button{margin-left:5px}
 .cityHelp{position:absolute;right:14px;bottom:14px;color:#eff6fb;background:#26394de8;border-radius:9px;padding:5px 10px;font-size:12px}
+#cityMap:not([data-style=loft]) .citySubtitle{display:none}
+#cityMap[data-style=loft] .cityHeader{border-radius:14px;border:1px solid rgba(196,214,245,.24);background:rgba(13,20,37,.86);padding:11px 16px}
+#cityMap[data-style=loft] .citySubtitle{color:#aebdd8;font-size:12px;margin:2px 0 4px}
+#cityMap[data-style=loft] .cityTools{border-radius:999px;padding:4px 5px;background:rgba(13,20,37,.84);border:1px solid rgba(196,214,245,.22)}
+#cityMap[data-style=loft] .cityTools button{border-radius:999px;padding:6px 14px;font-weight:600;background:rgba(28,38,62,.88)}
+#cityMap[data-style=loft] #cityReset{border:1.5px solid #ecc66c;color:#fff4d2;box-shadow:0 0 10px rgba(236,198,108,.28)}
+#cityMap[data-style=loft] #cityClose{border:1px solid rgba(196,214,245,.26);color:#e6eefb}
+#cityMap[data-style=loft] .cityTools button:focus{outline:none}
+#cityMap[data-style=loft] .cityTools button:focus-visible{outline:2px solid #8bd8ec;outline-offset:2px}
+#cityMap[data-style=loft] .cityDetail,#cityMap[data-style=loft] .cityHelp{border-radius:14px;background:rgba(13,20,37,.86);border:1px solid rgba(196,214,245,.24)}
+#cityMap[data-style=loft] .cityPin:not([data-place=home]){width:36px;height:36px;padding:0;justify-content:center;border-radius:50%;background:rgba(16,22,38,.92);border:1.5px solid rgba(255,255,255,.28);box-shadow:0 4px 14px rgba(0,0,0,.52),inset 0 1px 0 rgba(255,255,255,.15);font-size:15px;transition:transform .14s,border-color .14s}
+#cityMap[data-style=loft] .cityPin:not([data-place=home]) .cityPinName{display:none}
+#cityMap[data-style=loft] .cityPin:not([data-place=home]):is(:hover,:focus-visible,[aria-pressed=true]){width:auto;height:36px;padding:0 11px;border-radius:999px;gap:5px;font-size:12px;z-index:4}
+#cityMap[data-style=loft] .cityPin:not([data-place=home]):is(:hover,:focus-visible,[aria-pressed=true]) .cityPinName{display:inline}
+#cityMap[data-style=loft] .cityPin[data-place=home]{background:#f4f8fc;color:#17263f;border:2px solid #8bd8ec;border-radius:999px;padding:5px 13px;font-size:13px;font-weight:700;box-shadow:0 0 18px rgba(114,214,240,.48),0 4px 14px rgba(0,0,0,.38);z-index:3}
+#cityMap[data-style=loft] .cityPin[data-place=home] .cityPinName{display:inline}
 @media (max-width:670px){.cityPin{padding:2px 5px;font-size:10px}.cityPin:not([aria-pressed=true]):not(.current) .cityPinName{display:none}.cityHelp{display:none}.cityHeader{left:8px;top:8px;max-width:calc(100% - 144px);padding:7px 9px}.cityHeader h2{font-size:16px}.cityStatus{font-size:11px}.cityTools{right:8px;top:8px;padding:4px;gap:3px}.cityTools button{font-size:12px;padding:5px 6px}.cityDetail{left:8px;bottom:8px;font-size:12px}}
-@media (max-width:900px){#panel{position:absolute;right:0;top:0;width:min(360px,88vw);z-index:5;box-shadow:-10px 0 40px rgba(0,0,0,.5)}body.panel-off #panel{margin-right:0;transform:translateX(100%)}#panel{transition:transform .25s}#toggle{z-index:6}}
+@media (min-width:600px) and (max-width:900px){:root{--panel-w:min(360px,50vw)}body:not(.panel-off) #btns button{font-size:11px;padding:4px 5px}body:not(.panel-off) #btns a.btn{font-size:11px;padding:4px 5px}body:not(.panel-off) #toggle{position:fixed;right:14px;top:14px;z-index:6}}
+@media (width < 600px){:root{--panel-w:min(360px,88vw)}#panel{position:absolute;right:0;top:0;z-index:5;box-shadow:-10px 0 40px rgba(0,0,0,.5)}body.panel-off #panel{margin-right:0;transform:translateX(100%)}#panel{transition:transform .25s}#toggle{z-index:6}body:not(.panel-off) :is(#hud,#walkControls,#bubble,#feibiBubble){display:none}}
+#chatBox{margin:14px 0 4px;border:1px solid var(--line);border-radius:12px;background:#151a28;padding:10px 12px}
+#chatBox .chead{display:flex;align-items:baseline;gap:8px;margin-bottom:8px}
+#chatBox .chead b{font-size:13px;color:#f0eaf6;font-weight:600}#chatBox .chead span{margin-left:auto;font-size:11px;color:var(--mut)}
+#chatLog{max-height:168px;overflow:auto;display:flex;flex-direction:column;gap:6px;padding-right:2px}
+#chatLog:empty::before{content:"还没说过话。";color:var(--mut);font-size:12px}
+.cmsg{max-width:86%;padding:6px 10px;border-radius:12px;font-size:13px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
+.cmsg.me{align-self:flex-end;background:rgba(255,111,181,.18);color:#ffd7ea;border-bottom-right-radius:4px}
+.cmsg.her{align-self:flex-start;background:rgba(45,226,255,.12);color:#d8f7ff;border-bottom-left-radius:4px}
+.cmsg.sys{align-self:center;background:none;color:var(--mut);font-size:11px;padding:2px 0}
+#chatForm{display:flex;gap:6px;margin-top:9px}
+#chatInput{flex:1;min-width:0;background:#0d0f1a;border:1px solid var(--line);border-radius:9px;color:var(--tx);font:inherit;font-size:13px;padding:7px 10px}
+#chatInput:focus{outline:none;border-color:var(--cy)}
+#chatSend{padding:6px 12px;border-radius:9px}
+
+#btns{position:relative}
+#goMenu{position:absolute;bottom:calc(100% + 52px);left:0;z-index:70;display:flex;flex-direction:column;gap:4px;
+  min-width:132px;padding:6px;border-radius:12px;border:1px solid rgba(255,255,255,.16);
+  background:rgba(12,16,26,.94);box-shadow:0 10px 28px rgba(0,0,0,.45);backdrop-filter:blur(8px)}
+#goMenu button{text-align:left;white-space:nowrap}
+#goMenu[hidden]{display:none!important}
 </style></head><body>
 <div id="app">
   <div id="stage">
@@ -62,12 +102,12 @@ body.city-open :is(#panel,#hud,#toggle,#walkControls,#bubble,#feibiBubble),body.
     <div id="bubble" style="display:none"><span class="tg"></span><span class="tx"></span></div>
     <div id="feibiBubble" hidden></div>
     <button id="toggle">☰ 她在想什么</button>
-    <div id="walkControls"><p id="walkHint" role="status" hidden></p><div id="dfyModelError" role="status"></div><div id="btns"><button id="walkBtn" aria-pressed="false">指定位置</button><button id="resumeBtn" hidden>恢复自动活动</button><button id="swimBtn">去游泳</button><button id="focusBtn">👀 看她</button><button id="feibiBtn" hidden>找菲比啾比</button><button id="friendBtn" hidden>让她们聊会儿</button><button id="livingBtn">客厅视角</button><button id="viewBtn">🏠 全景</button><button id="cityBtn" aria-controls="cityMap">城市地图</button><a id="roomSettings" class="btn" href="/setup" hidden>小屋设置</a><button id="qbtn"></button></div></div>
+    <div id="walkControls"><p id="walkHint" role="status" hidden></p><div id="dfyModelError" role="status"></div><div id="btns"><button id="walkBtn" aria-pressed="false">指定位置</button><button id="resumeBtn" hidden>恢复自动活动</button><button id="goBtn" aria-haspopup="menu" aria-expanded="false">去做什么 ▾</button><div id="goMenu" role="menu" hidden><button role="menuitem" id="goSwim">🌊 去游泳</button><button role="menuitem" id="goPiano">🎹 弹钢琴</button></div><button id="focusBtn">👀 看她</button><button id="feibiBtn" hidden>找菲比啾比</button><button id="friendBtn" hidden>让她们聊会儿</button><button id="livingBtn">客厅视角</button><button id="viewBtn">🏠 全景</button><button id="cityBtn" aria-controls="cityMap">城市地图</button><a id="roomSettings" class="btn" href="/setup" hidden>小屋设置</a><button id="qbtn"></button></div></div>
     <section id="cityMap" aria-label="城市地图" hidden>
       <div class="citySurface" aria-hidden="true"></div>
       <div class="cityLabels"></div>
       <div class="cityLive" hidden>🐋 大肥鱼</div>
-      <header class="cityHeader"><h2>城市地图</h2><div class="cityStatus" role="status"></div><div class="cityAgenda" hidden></div></header>
+      <header class="cityHeader"><h2>城市地图</h2><div class="citySubtitle">安静的郊区街区，有小屋、小店和公园。</div><div class="cityStatus" role="status"></div><div class="cityAgenda" hidden></div></header>
       <div class="cityTools"><button id="cityReset">全图</button><button id="cityClose">返回场景</button></div>
       <div class="cityDetail" hidden><h3 class="cityPlace"></h3><p class="cityNote"></p><div class="cityActions"><button id="cityEnter">进入这里</button><button id="cityDispatch" hidden>派大肥鱼去这里</button><button id="cityViewScene">看大肥鱼</button></div><p id="cityDispatchFeedback" role="status" hidden></p></div>
       <div class="cityHelp">拖动平移 · 滚轮缩放 · 右键旋转</div>
@@ -79,6 +119,7 @@ body.city-open :is(#panel,#hud,#toggle,#walkControls,#bubble,#feibiBubble),body.
     <h3>刚才在想</h3><div id="latest"></div><div id="err"></div>
     <p><button id="thinkBtn">让她现在想一下</button></p>
     <h3>身体状态</h3><div id="needs"></div>
+    <section id="chatBox" aria-label="和她说话"><div class="chead"><b>和她说话</b><span id="chatState">直接打字，她就在屋里</span></div><div id="chatLog" role="log" aria-live="polite"></div><form id="chatForm" autocomplete="off"><input id="chatInput" maxlength="300" placeholder="跟她说点什么……" aria-label="要跟她说的话"><button id="chatSend" type="submit">发</button></form></section>
     <details id="neighbors" open hidden><summary>街区日常</summary><ul id="neighborNotes"></ul></details>
     <h3>今天想过的</h3><ul id="thoughts"></ul>
     <h3>今天做过的</h3><ul id="log"></ul>
@@ -87,4 +128,83 @@ body.city-open :is(#panel,#hud,#toggle,#walkControls,#bubble,#feibiBubble),body.
   </aside>
 </div>
 <script type="module" src="/r3d/app.js"></script>
+<script>
+(() => {
+  const logEl = document.getElementById('chatLog'), form = document.getElementById('chatForm'), input = document.getElementById('chatInput'), send = document.getElementById('chatSend'), state = document.getElementById('chatState')
+  if (!logEl || !form) return
+  const STILL = new URLSearchParams(location.search).has('still')
+  let busy = false, lastSig = ''
+  const fmt = (at) => new Date(at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+  const scroll = () => { logEl.scrollTop = logEl.scrollHeight }
+  const add = (who, text, at) => {
+    const d = document.createElement('div'); d.className = 'cmsg ' + who; d.textContent = text
+    if (at && who !== 'sys') d.title = fmt(at)
+    logEl.appendChild(d); scroll()
+    return d
+  }
+  const addSys = (text) => add('sys', text)
+  async function load() {
+    if (busy) return
+    try {
+      const r = await fetch('/api/chat', { headers: { accept: 'application/json' } })
+      if (!r.ok) return
+      const j = await r.json()
+      const msgs = j.messages || []
+      const sig = JSON.stringify(msgs)
+      if (sig !== lastSig) {
+        lastSig = sig
+        logEl.innerHTML = ''
+        for (const m of msgs) add(m.who === 'owner' ? 'me' : 'her', m.text, m.at)
+      }
+      if (!busy) state.textContent = j.busy ? '她在回话……' : '直接打字，她就在屋里'
+    } catch {}
+  }
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const text = input.value.trim()
+    if (!text || busy) return
+    busy = true
+    input.value = ''; input.disabled = true; send.disabled = true
+    state.textContent = '她在看……'
+    const meNode = add('me', text, Date.now())
+    try {
+      const r = await fetch('/api/chat', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok) {
+        meNode.remove()
+        addSys(j.message || '没发出去')
+      } else {
+        lastSig = ''
+        if (j.woke) addSys('她被消息从床上吵醒了')
+        if (j.reply) add('her', j.reply, j.at)
+      }
+    } catch {
+      meNode.remove()
+      addSys('连不上小屋服务')
+    }
+    busy = false
+    input.disabled = false; send.disabled = false; input.focus()
+    state.textContent = '直接打字，她就在屋里'
+  })
+  if (!STILL) {
+    load()
+    setInterval(() => { if (!busy && !document.hidden) load() }, 20000)
+  }
+})()
+</script>
+
+<script>
+(function(){
+  var btn=document.getElementById('goBtn'), menu=document.getElementById('goMenu');
+  if(!btn||!menu) return;
+  var open=function(v){
+    menu.hidden=!v;
+    btn.setAttribute('aria-expanded',v?'true':'false');
+  };
+  btn.addEventListener('click',function(e){ e.stopPropagation(); open(menu.hidden); });
+  menu.addEventListener('click',function(e){ e.stopPropagation(); if(e.target.closest&&e.target.closest('[role="menuitem"]')) open(false); });
+  document.addEventListener('click',function(){ open(false); });
+  document.addEventListener('keydown',function(e){ if(e.key==='Escape') open(false); });
+})();
+</script>
 </body></html>
