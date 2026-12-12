@@ -7,6 +7,8 @@ export const W = 15.6, D = 10, WH = 5.65, LY = 2.6, T = 0.25;
 export const LOFT = { x: 6, z: 4.58, end: 6.72 };
 export const STAIR = { x: 14.14, width: 1.04, start: 1.47, end: LOFT.z, steps: 14 };
 export const DESK_CHAIR = { x: 3.98, z: 1.51 };
+// 立式钢琴的落座点（琴凳上），buildRoom 里按实际位置算好
+export const PIANO = { x: 6.89, z: 5.09, h: .30, yaw: Math.PI / 2 };
 const PINK = 0xff3d9a, CYAN = 0x2de2ff, VIOLET = 0x8a5cff, RED = 0xff2a3d, WARM = 0xffb070, WARM2 = 0xffd2a0;
 
 export function buildRoom(K) {
@@ -61,6 +63,10 @@ export function buildRoom(K) {
     paper: std({ color: 0xf3efe6, roughness: .9 }),
   };
   M.duvet.side = THREE.DoubleSide;
+  // PBR 贴图（SDXL 生成的 albedo + 法线）：加载完再替换程序化贴图
+  M.floor.clearcoat = .12;
+  TX.applyFilePbr(M.floor, 'tex-floor', 2.4);
+  TX.applyFilePbr(M.wall, 'tex-wall', 2.6);
   const screen = (tex, night, day = night * .8) => { const m = std({ color: 0x050505, roughness: .15, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: night }); m.userData.I = { night, day }; K.glows.push(m); return m; };
   const neonPlane = (tex, w, h, pos, rotY, night = 2.4, day = .5) => {
     const m = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
@@ -84,6 +90,19 @@ export function buildRoom(K) {
       const w = rnd(.028, .065), h = rnd(.2, .3);
       if (lean && R() < .12 && x + .14 < x1) { K.box(x, y, z, w, h, d, pick(bookMats), { rot: [0, 0, -.22] }); x += w + .07; continue; }
       K.box(x, y, z + rnd(0, .02), w, h, d - rnd(0, .03), pick(bookMats)); x += w + .003;
+    }
+  };
+  // 贴墙的薄装饰：Cozy Loft 外壳的内墙面比房间的墙线往屋里 0.1m（见 theme.js 的 SHELL_FACE），
+  // 洞洞板、挂画、毛巾架这些会被埋进墙里。先把位置记下来，切到 loft 外壳时整组往屋里挪开一点。
+  const THIN_SHIFT = .12;
+  const thinDecor = { north: [], west: [] };
+  const captureThin = (side, fn) => {
+    const g = new THREE.Group(), saved = K.parent;
+    K.parent = g;
+    try { fn(); } finally { K.parent = saved; }
+    for (const child of [...g.children]) {
+      saved.add(child);
+      thinDecor[side].push({ mesh: child, base: child.position.clone() });
     }
   };
   const mug = (x, y, z, mat, ry = 0) => { K.lathe(x, y, z, [[0, 0], [.036, 0], [.04, .005], [.042, .09], [.036, .09], [.034, .012], [0, .012]], mat, { seg: 20 }); K.torus(x + Math.cos(ry) * .05, y + .048, z - Math.sin(ry) * .05, .026, .007, mat, { rot: [0, ry, 0], seg: 16 }); };
@@ -119,8 +138,10 @@ export function buildRoom(K) {
   // 客厅北面：整面落地玻璃幕墙（从地面到顶，夹层楼板从玻璃后面横穿过去），照着“高层公寓 + 整面夜景”的感觉
   const NORTH = [[1.4, 5.4, 3.0, 4.7], [6.15, W - .05, .04, WH - .14]];
   const west = K.group(), north = K.group(), east = K.group(), corner = K.group();
+  const westDecor = K.group(), northDecor = K.group();
   west.name = 'west facade'; north.name = 'north facade'; east.name = 'east facade'; corner.name = 'facade corner';
-  for (const edge of [west, north, east, corner]) edge.userData.viewCutaway = true;
+  westDecor.name = 'west decor'; northDecor.name = 'north decor';
+  for (const edge of [west, north, east, corner, westDecor, northDecor]) edge.userData.viewCutaway = true;
   K.in(west, () => {
     K.mesh(wallGeo(D, WEST), M.wall, 0, 0, 0, { rot: [0, -Math.PI / 2, 0] });
     K.box(0, 0, 0, .03, .1, D, M.char, { cast: false });
@@ -132,7 +153,7 @@ export function buildRoom(K) {
     K.box(-T, WH, -T - .02, W + T, .05, T + .04, M.steel);
   });
 
-  const rainMats = [];
+  const rainMats = [], rainMeshes = [];
   const sunWindows = [];
   const rainBase = TX.rainStreaks();
   const facadeGlass = M.glass.clone();
@@ -159,7 +180,7 @@ export function buildRoom(K) {
         const t = rainBase.clone(); t.repeat.set((to - from) / 1.2, (high - low) / 2.4); t.needsUpdate = true;
         const m = new THREE.MeshBasicMaterial({ map: t, transparent: true, opacity: .45, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, forceSinglePass: true });
         rainMats.push(m);
-        K.mesh(new THREE.PlaneGeometry(to - from, high - low), m, (from + to) / 2, (low + high) / 2, zmid - sIn * .008, { noNav: true });
+        rainMeshes.push(K.mesh(new THREE.PlaneGeometry(to - from, high - low), m, (from + to) / 2, (low + high) / 2, zmid - sIn * .008, { noNav: true, noAO: true }));
       }
     }
     if (frost) return;
@@ -170,8 +191,11 @@ export function buildRoom(K) {
       inward: new THREE.Vector3(0, 0, sIn).transformDirection(g.matrixWorld),
     });
   });
-  K.tickers.push((dt) => { for (const m of rainMats) m.map.offset.y += dt * .22; });
-  K.onMode.push((mode) => { for (const m of rainMats) m.visible = mode === 'night'; });
+  K.tickers.push((dt) => { if (rainAmount <= .02) return; for (const m of rainMats) m.map.offset.y += dt * .22; });
+  // 玻璃上的雨痕改由天气状态决定（不再靠“夜里”触发）；拿不到天气时沿用旧的夜里下雨
+  let rainWeather = null, rainAmount = 0;
+  const applyRain = () => { for (let i = 0; i < rainMats.length; i++) { rainMeshes[i].visible = rainAmount > .02; rainMats[i].opacity = .45 * rainAmount; } };
+  K.onMode.push((mode) => { if (!rainWeather) { rainAmount = mode === 'night' ? 1 : 0; applyRain(); } });
   const gN = north;
   const gW = K.group(0, 0, 0, -Math.PI / 2), gE = K.group(W, 0, 0, -Math.PI / 2);
   west.add(gW); east.add(gE);
@@ -199,10 +223,12 @@ export function buildRoom(K) {
     const g = new THREE.PlaneGeometry(z1 - z0, 4.35, 28, 1), p = g.attributes.position;
     for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin((p.getX(i) + z0) * 34) * .035 + Math.sin(p.getX(i) * 13) * .02);
     g.computeVertexNormals();
-    K.mesh(g, phys({ color: 0xe9e4dc, roughness: .9, side: THREE.DoubleSide, transparent: true, opacity: .82, sheen: .5 }), .11, 2.45, (z0 + z1) / 2, { rot: [0, Math.PI / 2, 0], cast: true, order: 3, parent: west });
+    K.mesh(g, phys({ color: 0xe9e4dc, roughness: .9, side: THREE.DoubleSide, transparent: true, opacity: .82, sheen: .5 }), .11, 2.45, (z0 + z1) / 2, { rot: [0, Math.PI / 2, 0], cast: true, order: 3 });
   };
-  curtain(.86, 1.2); curtain(2.3, 2.44);
-  K.cyl(.11, 4.66 - .875, 1.65, .014, .014, 1.75, M.steel, { rot: [Math.PI / 2, 0, 0], parent: west });
+  K.in(westDecor, () => captureThin('west', () => {
+    curtain(.86, 1.2); curtain(2.3, 2.44);
+    K.cyl(.11, 4.66 - .875, 1.65, .014, .014, 1.75, M.steel, { rot: [Math.PI / 2, 0, 0] });
+  }));
 
   // ---------- 室内隔断 ----------
   const glassZ = (x, z0, z1, h, n) => { // 沿 z 方向的黑钢框玻璃
@@ -281,11 +307,11 @@ export function buildRoom(K) {
   K.box(.22, 2.0, .22, .5, .26, .5, fab(0xbfb39c, 3), { r: .03 }); K.box(.8, 2.0, .26, .44, .2, .44, fab(0x6c7a8f, 3), { r: .03 });
   // 墙上的画
   const frame = (z0, y0, w, h, tex) => { K.box(0, y0, z0, .035, h, w, M.char, { r: .006 }); K.box(.035, y0 + .04, z0 + .04, .004, h - .08, w - .08, M.paper, { cast: false }); K.mesh(new THREE.PlaneGeometry(w - .2, h - .22), std({ map: tex, roughness: .8 }), .041, y0 + h / 2, z0 + w / 2, { rot: [0, Math.PI / 2, 0], cast: false }); };
-  K.in(west, () => {
+  K.in(westDecor, () => captureThin('west', () => {
     frame(3.3, 1.35, .8, 1.02, TX.artTex(5, ['#f1e6d3', '#c4567f', '#2f4b6e', '#e3a36a', '#1f2233']));
     frame(4.22, 1.62, .52, .66, TX.artTex(9, ['#1f2a44', '#7cf2c4', '#ffd166', '#e8e2d6']));
     frame(4.22, 2.36, .52, .4, TX.artTex(13, ['#e8dfd0', '#2f6f78', '#c9973f']));
-  });
+  }));
   // 书桌
   K.box(2.8, .76, .15, 2.4, .05, 1.0, M.walnut, { r: .012 });
   for (const x of [2.86, 5.09]) { K.box(x, 0, .22, .05, .76, .05, M.steel); K.box(x, 0, 1.05, .05, .76, .05, M.steel); K.box(x, .7, .22, .05, .05, .88, M.steel); }
@@ -312,12 +338,15 @@ export function buildRoom(K) {
   K.cyl(4.38, .81, .45, .05, .06, .01, M.char); K.cyl(4.38, .82, .45, .012, .012, .26, M.char); K.torus(4.38, 1.13, .45, .085, .012, M.char, { arc: Math.PI }); for (const s of [-1, 1]) K.cyl(4.38 + s * .085, 1.07, .45, .045, .045, .035, M.char, { rot: [0, 0, Math.PI / 2] });
   K.plant(3.12, .81, 1.0, { pot: .055, potH: .09, n: 7, h: .2, leaf: [.12, .07], potMat: M.potT, leafMats: M.leaf, stemMat: M.stem, spread: .16, seed: 3 });
   // 洞洞板 + 小搁板 + 灯带 + 霓虹字
+  let shelfBed = null, fishNeon = null;
+  captureThin('north', () => {
   K.box(2.95, 1.5, 0, 2.1, .86, .03, M.char, { r: .008 });
-  K.box(3.05, 1.82, .03, 1.0, .028, .17, M.oak); books(3.08, 3.6, 1.848, .04, { d: .13 });
+  shelfBed = K.box(3.05, 1.82, .03, 1.0, .028, .17, M.oak); books(3.08, 3.6, 1.848, .04, { d: .13 });
   for (const [x, c] of [[3.7, 0x7cf2c4], [3.84, 0xffb0d0], [3.97, 0xffd166]]) { K.sph(x, 1.89, .11, .042, std({ color: c, roughness: .5 })); K.sph(x, 1.955, .11, .03, std({ color: c, roughness: .5 })); }
   for (const [x, y, a] of [[4.3, 2.08, .06], [4.52, 2.02, -.08], [4.72, 2.1, .04], [4.4, 1.78, -.05], [4.66, 1.76, .07]]) { K.box(x, y, .031, .16, .2, .004, M.paper, { rot: [0, 0, a], cast: false }); K.box(x + .015, y + .045, .034, .13, .135, .002, std({ color: pick([0x5f7fb8, 0xc4567f, 0x2f6f78, 0xe3a36a, 0x33475f]), roughness: .6 }), { rot: [0, 0, a], cast: false }); }
   K.box(2.95, 2.37, .03, 2.1, .016, .016, K.glow(0xb6a3d2, 2.8, .32), { cast: false });
-  neonPlane(TX.neonText('鱼', '#d0b8e4', { w: 256, h: 256, fs: 170 }), .54, .54, [5.52, 2.25, .02], 0, 1.35, .34);
+  fishNeon = neonPlane(TX.neonText('鱼', '#d0b8e4', { w: 256, h: 256, fs: 170 }), .54, .54, [5.52, 2.25, .02], 0, 1.35, .34);
+  });
   K.point(0xad90cb, 1.3, 3.6, [4.4, 2.5, .5]);
   // 短靠背留出长发和尾巴的空间，前缘给裙摆留出空间。
   { const g = K.group(DESK_CHAIR.x, 0, DESK_CHAIR.z, Math.PI); g.name = 'deskChair'; K.in(g, () => {
@@ -346,15 +375,15 @@ export function buildRoom(K) {
     }
   }); }
   // 北墙的小串灯
-  K.in(north, () => { const pts = []; for (let i = 0; i <= 18; i++) { const t = i / 18; pts.push([.3 + t * 5.5, 2.82 - Math.sin((t * 4 % 1) * Math.PI) * .13, .05]); } K.tube(pts, .005, M.char, { seg: 90, rs: 4, cast: false }); const gm = K.glow(0xffd8a0, 7, .3); for (const p of pts) K.sph(p[0], p[1] - .035, p[2] + .01, .024, gm, { cast: false, seg: 10, seg2: 8 }); });
+  K.in(northDecor, () => captureThin('north', () => { const pts = []; for (let i = 0; i <= 18; i++) { const t = i / 18; pts.push([.3 + t * 5.5, 2.82 - Math.sin((t * 4 % 1) * Math.PI) * .13, .05]); } K.tube(pts, .005, M.char, { seg: 90, rs: 4, cast: false }); const gm = K.glow(0xffd8a0, 7, .3); for (const p of pts) K.sph(p[0], p[1] - .035, p[2] + .01, .024, gm, { cast: false, seg: 10, seg2: 8 }); }));
   K.point(0xffc890, 2.4, 4.5, [1.6, 2.6, .5]);
   // 鲸鱼霓虹（原创线条）
-  K.in(north, () => { const ox = 4.78, oy = 2.88, z = .04, s = .42, P = (a) => a.map(([x, y]) => [ox + x * s, oy + y * s, z]), nm = K.glow(0x83c9e3, 2.6, .28);
+  K.in(northDecor, () => captureThin('north', () => { const ox = 4.78, oy = 2.88, z = .04, s = .42, P = (a) => a.map(([x, y]) => [ox + x * s, oy + y * s, z]), nm = K.glow(0x83c9e3, 2.6, .28);
     K.tube(P([[0, 0], [.35, .34], [1.0, .46], [1.6, .28], [1.86, 0], [1.6, -.26], [.9, -.34], [.3, -.22]]), .02, nm, { closed: true, cast: false });
     K.tube(P([[.02, 0], [-.3, .3], [-.44, .12], [-.3, 0], [-.44, -.14], [-.26, -.26], [.02, 0]]), .02, nm, { cast: false });
     K.sph(ox + 1.42 * s, oy + .1 * s, z, .028, nm, { cast: false });
     const sp = K.glow(0xbff6ff, 1.8, .25); K.tube(P([[1.15, .5], [1.1, .78], [.94, .92]]), .013, sp, { cast: false }); K.tube(P([[1.2, .52], [1.3, .8], [1.46, .9]]), .013, sp, { cast: false });
-  });
+  }));
   K.point(0x84c9df, .60, 2.6, [5.0, 3.05, .5]);
 
 
@@ -502,7 +531,7 @@ export function buildRoom(K) {
   // 楼上观景座位和望远镜。
   const loftSeatX = 7.34, loftSeatZ = 5.745;
   K.box(loftSeatX, LY + .024, loftSeatZ, 2.04, .12, .77, M.walnut, { r: .017 });
-  K.cushion(loftSeatX + .025, LY + .136, loftSeatZ + .015, 1.99, .201, .724, upholstery, { puff: .21, seed: 31 });
+  const loftSeatMesh = K.cushion(loftSeatX + .025, LY + .136, loftSeatZ + .015, 1.99, .201, .724, upholstery, { puff: .21, seed: 31 });
   K.cushion(loftSeatX + .05, LY + .295, loftSeatZ + .571, 1.94, .27, .17, seatLinen, { puff: .31, seed: 41, rot: [-.14, 0, 0] });
   K.cushion(loftSeatX + 1.52, LY + .34, loftSeatZ + .37, .37, .115, .367, ochre, { puff: .54, seed: 42, rot: [.96, -.35, 0] });
   K.cyl(9.75, LY, 6.18, .16, .17, .066, blackened);
@@ -602,14 +631,14 @@ export function buildRoom(K) {
   K.box(3.62, .78, 9.222, .58, .07, .006, M.char, { cast: false }); K.box(4.0, .8, 9.228, .12, .03, .002, K.glow(CYAN, 3, 1.5), { cast: false }); K.cyl(3.72, .815, 9.225, .025, .025, .012, M.chrome, { rot: [Math.PI / 2, 0, 0] });
   K.cyl(3.9, .88, 8.9, .22, .19, .26, std({ color: 0xc9b79c, roughness: .9 }), { seg: 24 }); K.sph(3.86, 1.15, 8.9, .15, M.pink, { scale: [1.2, .5, 1] }); K.sph(3.98, 1.17, 8.86, .11, M.sheet, { scale: [1.2, .6, 1] });
   // 毛巾架、壁灯、小凳和蜡烛、虎尾兰
-  K.in(west, () => {
+  K.in(westDecor, () => captureThin('west', () => {
     K.cyl(.09, 1.5 - .6, 8.7, .012, .012, 1.2, M.chrome, { rot: [Math.PI / 2, 0, 0] }); for (const z of [8.12, 9.28]) K.cyl(.045, 1.5, z, .01, .01, .09, M.chrome, { rot: [0, 0, Math.PI / 2] });
     K.box(.062, .98, 8.2, .055, .54, .44, M.teal, { r: .024 }); K.box(.062, 1.08, 8.74, .055, .44, .4, M.pink, { r: .024 });
     K.cyl(.1, 2.5, 7.75, .05, .05, .04, M.brass, { rot: [0, 0, Math.PI / 2] }); K.sph(.2, 2.5, 7.75, .1, K.glow(WARM, 3, .15, 0xfff4e2), { cast: false });
-  });
+  }));
   K.point(WARM, 3, 6, [.4, 2.45, 7.75]);
   K.cyl(3.15, 0, 9.55, .15, .13, .36, M.oak, { seg: 24 }); K.cyl(3.15, .36, 9.55, .035, .035, .08, M.paper); K.sph(3.15, .465, 9.55, .014, K.glow(0xffb040, 9, 2), { cast: false });
-  const candle = K.point(0xffa040, 1.0, 2.4, [3.15, .5, 9.55]); K.tickers.push((dt, t) => { if (K.mode === 'night') candle.intensity = 1.0 + Math.sin(t * 13) * .12 + Math.sin(t * 7.3) * .1; });
+  const candle = K.point(0xffa040, 1.0, 2.4, [3.15, .5, 9.55]); K.tickers.push((dt, t) => { if (K.mode !== 'day') { const base = K.mode === 'dusk' ? .7 : 1.0; candle.intensity = base + Math.sin(t * 13) * .12 + Math.sin(t * 7.3) * .1; } });
   { K.lathe(4.5, 0, 9.55, [[0, 0], [.15, 0], [.19, .34], [.17, .34], [0, .3]], M.pot2); for (let i = 0; i < 9; i++) { const m = K.mesh(K.leafGeo(rnd(.5, .95), .09, rnd(-.04, .08)), pick(M.leaf), 4.5 + rnd(-.07, .07), .3, 9.55 + rnd(-.07, .07)); m.rotation.order = 'YXZ'; m.rotation.y = rnd(0, 6.3); m.rotation.x = rnd(-.12, .12); } }
   K.box(1.0, 0, 7.35, .5, .02, .34, plush(0x8fae9a, 3), { r: .008, cast: false });
 
@@ -645,14 +674,107 @@ export function buildRoom(K) {
     K.box(lx + th, .02, lz + th, lw - 2 * th, .07, ld - 2 * th, std({ color: 0xd8ccb2, roughness: 1 }), { cast: false });
   }
 
+  // ---------- 立式钢琴（程序化）----------
+  // 位置可以自己在 localStorage['ta-piano'] 里微调：{"PX":6.12,"PZ":5.20,"PY":0,"ROT":0}
+  const PIANO_AT = { PX: 6.12, PZ: 5.20, PY: 0, ROT: 0 };
+  try {
+    const tune = JSON.parse(localStorage.getItem('ta-piano') || '{}');
+    // 只接受有限的、且落在房间里的值：一条坏记录不该把钢琴搬到墙外或者天上去
+    const inRoom = (v, lo, hi) => Number.isFinite(v) && v >= lo && v <= hi;
+    if (inRoom(tune?.PX, 0, W)) PIANO_AT.PX = tune.PX;
+    if (inRoom(tune?.PZ, 0, D)) PIANO_AT.PZ = tune.PZ;
+    if (inRoom(tune?.PY, -.5, 1)) PIANO_AT.PY = tune.PY;
+    if (Number.isFinite(tune?.ROT)) PIANO_AT.ROT = tune.ROT;
+  } catch {}
+  const piano = K.group(PIANO_AT.PX, PIANO_AT.PY, PIANO_AT.PZ, PIANO_AT.ROT);
+  K.in(piano, () => {
+    const PW = 1.52, PD = .60;
+    K.box(.04, 0, .06, PW + .02, .14, PD - .02, M.walnut, { r: .006 });
+    K.box(.05, .14, .06, PW - .02, .86, PD - .06, M.walnut, { r: .008 });
+    K.box(-.01, .14, .05, .06, .92, PD - .02, M.walnut, { r: .005 });
+    K.box(PW - .05, .14, .05, .06, .92, PD - .02, M.walnut, { r: .005 });
+    K.box(-.02, 1.00, .02, PW + .06, .05, PD + .02, M.walnut, { r: .012 });
+    K.box(-.03, 1.05, -.01, PW + .08, .012, PD + .04, M.char, { r: .004 });
+    for (let k = 0; k < 7; k++) K.box(.10 + k * .225, .22, PD - .006, .045, .80, .016, M.walnut, { r: .003 });
+    K.box(.06, .20, PD - .014, PW - .12, .05, .012, M.char, { r: .003 });
+    K.box(.03, .70, .01, PW - .06, .08, .28, M.walnut, { r: .006 });
+    // 88 键（A0–C8）：52 白 23.5mm + 36 黑 13.7mm
+    const SX = .149, KW = .0235, BW = .0137;
+    let wi = 0;
+    K.box(SX - .012, .700, -.315, 52 * KW + .024, .080, .235, M.walnut, { r: .004 });
+    for (let m = 21; m <= 108; m++) {
+      const pc = ((m % 12) + 12) % 12;
+      const natural = (pc === 0 || pc === 2 || pc === 4 || pc === 5 || pc === 7 || pc === 9 || pc === 11);
+      if (natural) { K.box(SX + wi * KW, .780, -.310, KW - .0012, .020, .150, M.white, { r: .0008 }); wi++; }
+      else if (wi > 0 && wi < 52) K.box(SX + wi * KW - BW / 2, .800, -.255, BW, .020, .095, M.char, { r: .0006 });
+    }
+    K.box(.03, .780, -.098, PW - .06, .300, .036, M.walnut, { r: .006 });
+    K.box(.19, .960, -.086, .46, .012, .216, M.walnut, { r: .004 });
+    K.box(.23, .970, -.080, .38, .004, .170, M.white, { r: .001 });
+    for (const dx of [.26, 1.24]) K.cyl(dx, .14, .54, .030, .024, .42, M.walnut, { seg: 10, cast: true });
+    K.box(.55, .14, -.16, .44, .16, .10, M.walnut, { r: .006 });
+    for (let k = -1; k <= 1; k++) {
+      K.box(.62 + k * .14, .02, -.16, .09, .028, .05, M.brass, { r: .004 });
+      K.box(.66 + k * .14, .05, -.14, .016, .10, .016, M.brass, { r: .002 });
+    }
+    K.box(.26, 0, -1.04, .98, .42, .36, M.walnut, { r: .014 });
+    K.box(.24, .42, -1.05, 1.02, .06, .40, M.walnut, { r: .010 });
+    K.box(.28, .46, -1.03, .94, .06, .34, M.char, { r: .012 });
+    for (const [bx, bz] of [[.28, -1.02], [1.22, -1.02], [.28, -.72], [1.22, -.72]]) K.cyl(bx, 0, bz, .026, .022, .42, M.walnut, { seg: 10, cast: true });
+  });
+  // 琴凳落座点：跟着钢琴的位置走（main.js 的 PLACES.piano 用它）
+  const seatLocal = { x: .75, z: -.86, h: .52 }, rot = PIANO_AT.ROT;
+  PIANO.x = PIANO_AT.PX + (seatLocal.x * Math.cos(rot) + seatLocal.z * Math.sin(rot));
+  PIANO.z = PIANO_AT.PZ + (-seatLocal.x * Math.sin(rot) + seatLocal.z * Math.cos(rot));
+  PIANO.h = seatLocal.h + PIANO_AT.PY;
+  PIANO.yaw = rot - Math.PI / 2;
+
+  // PBR 贴图：桌面胡桃木 / 地毯 / 沙发 / 金属（加载完才替换并释放程序化贴图）
+  const upholsteryLoft = upholstery.clone();
+  upholsteryLoft.color.setHex(0x8d9270);
+  const oakShelf = M.oak.clone();
+  oakShelf.color.setHex(0xdcc7a6);
+  oakShelf.roughness = 1;
+  wool.sheen = .35;
+  upholstery.sheen = upholsteryLoft.sheen = .45;
+  upholstery.sheenRoughness = upholsteryLoft.sheenRoughness = .8;
+  blackened.metalness = .72; blackened.roughness = .42;
+  TX.applyFilePbr([{ mat: M.walnut, white: true }, { mat: walnutFront, white: false }], 'tex-desk', 2);
+  TX.applyFilePbr(wool, 'tex-rug', 3.2);
+  TX.applyFilePbr([{ mat: upholstery, white: true }, { mat: upholsteryLoft, white: false }], 'tex-sofa', 3);
+  TX.applyFilePbr(blackened, 'tex-metal', 2);
+  let cutHook = null;
   return {
     materials: M,
+    facades: [west, north, east, corner],
     sunWindows,
+    // 外壳的剖切：以前是 main.js 单独调的，现在挂在 updateCutaway 里，
+    // 谁调 updateCutaway（连 ?navdbg 那个调试口）外壳都跟着同步。
+    setCutHook(fn) { cutHook = fn; },
     updateCutaway(eye) {
-      west.visible = eye.x >= -.04;
-      north.visible = eye.z >= -.04;
+      west.visible = westDecor.visible = eye.x >= -.04;
+      north.visible = northDecor.visible = eye.z >= -.04;
       east.visible = eye.x <= W + .10;
       corner.visible = north.visible || east.visible;
+      cutHook?.(eye);
+    },
+    // Cozy Loft：夹层沙发换灰橄榄色、书架换哑光橡木（预览专用副本），
+    // 墙上的薄装饰整组往屋里挪开，别被外壳的内墙面埋进去。
+    setLoftLook(on) {
+      if (loftSeatMesh) loftSeatMesh.material = on ? upholsteryLoft : upholstery;
+      if (shelfBed) shelfBed.material = on ? oakShelf : M.oak;
+      for (const t of thinDecor.north) t.mesh.position.z = t.base.z + (on ? THIN_SHIFT : 0);
+      for (const t of thinDecor.west) t.mesh.position.x = t.base.x + (on ? THIN_SHIFT : 0);
+      // 北墙的鱼霓虹在 loft 下会被外壳的木格栅挡住，切主题时藏起来
+      if (fishNeon) fishNeon.visible = !on;
+    },
+    // 天气：玻璃上的雨痕（雨量由 condition / intensity 决定）
+    setWeather(weather) {
+      rainWeather = weather || null;
+      rainAmount = weather
+        ? (weather.condition === 'rain' ? Math.max(0, Math.min(1, weather.intensity ?? 1)) : 0)
+        : (K.mode === 'night' ? 1 : 0);
+      applyRain();
     },
     setSleep(b) {
       duvetFlat.visible = bedFold.visible = runnerTop.visible = runnerSide.visible = accentPillow.visible = !b;
@@ -727,7 +849,7 @@ export function buildCity(K, scene) {
   // 最远处一层天际线（不受雾影响），让整面玻璃外面始终是一片密密的城市
   {
     const tex = { night: TX.skylineTex('night', 5), day: TX.skylineTex('day', 5) }, tex2 = { night: TX.skylineTex('night', 9), day: TX.skylineTex('day', 9) };
-    const mk = (t, w, h, pos, ry) => { const m = new THREE.MeshBasicMaterial({ map: t.night, transparent: true, depthWrite: false, fog: false }); const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m); p.position.set(...pos); p.rotation.y = ry; p.renderOrder = -1; p.userData.noAO = true; g.add(p); K.onMode.push((mode) => { m.map = t[mode]; m.needsUpdate = true; }); };
+    const mk = (t, w, h, pos, ry) => { const m = new THREE.MeshBasicMaterial({ map: t.night, transparent: true, depthWrite: false, fog: false }); const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m); p.position.set(...pos); p.rotation.y = ry; p.renderOrder = -1; p.userData.noAO = true; g.add(p); K.onMode.push((mode) => { m.map = t[mode] || t.night; m.needsUpdate = true; }); };
     mk(tex, 340, 85, [10, 22, -125], 0);
     mk(tex2, 300, 85, [-125, 22, -10], Math.PI / 2);
     mk(tex2, 260, 85, [142, 20, -8], -Math.PI / 2);
@@ -745,7 +867,7 @@ export function buildCity(K, scene) {
             float edge=smoothstep(0.,.03,u.x)*(1.-smoothstep(.97,1.,u.x))*smoothstep(0.,.02,u.y)*(1.-smoothstep(.98,1.,u.y));
             gl_FragColor=vec4(c*scan*edge*I,1.); }`, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
       const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m); p.position.set(...pos); p.userData.noAO = true; g.add(p);
-      K.tickers.push((dt) => { m.uniforms.t.value += dt; }); K.onMode.push((mode) => { m.uniforms.I.value = mode === 'night' ? 1.6 : .35; });
+      K.tickers.push((dt) => { if (!g.visible) return; m.uniforms.t.value += dt; }); K.onMode.push((mode) => { m.uniforms.I.value = mode === 'night' ? 1.6 : .35; });
     };
     holo(7, 14, [4, 24, -38], 0x2de2ff, 0xff3d9a, 1); holo(9, 5, [-14, 15, -30], 0x8a5cff, 0x2de2ff, 3); holo(6, 11, [22, 30, -52], 0xff5a3a, 0xffd166, 5); holo(5, 9, [-30, 20, -60], 0x7cf2c4, 0x8a5cff, 7);
   }
@@ -757,6 +879,7 @@ export function buildCity(K, scene) {
     for (let i = 0; i < N; i++) { const L = lanes[i % lanes.length]; cars.push({ z: L[0] + rnd(-1, 1), y: L[1] + rnd(-.4, .4), dir: L[2], x: rnd(-60, 40), v: rnd(5, 11) }); }
     for (const im of [imF, imB]) { im.frustumCulled = false; im.userData.noAO = true; g.add(im); }
     K.tickers.push((dt) => {
+      if (!g.visible) return;
       for (let i = 0; i < N; i++) { const c = cars[i]; c.x += c.dir * c.v * dt; if (c.x > 45) c.x = -65; if (c.x < -65) c.x = 45;
         mm.makeTranslation(c.x + c.dir * .3, c.y, c.z); imF.setMatrixAt(i, mm); mm.makeTranslation(c.x - c.dir * .3, c.y, c.z); imB.setMatrixAt(i, mm); }
       imF.instanceMatrix.needsUpdate = imB.instanceMatrix.needsUpdate = true;
@@ -770,8 +893,8 @@ export function buildCity(K, scene) {
   const n = 2400, pos = new Float32Array(n * 6);
   for (let i = 0; i < n; i++) { let x, z; do { x = rnd(-26, TERRACE.right + 20); z = rnd(-26, 15); } while (x > -.4 && z > -.4 && ((x < W + .35 && z < D + .1) || (x > TERRACE.x && x < TERRACE.right && z > TERRACE.z && z < TERRACE.back))); const y = rnd(-10, 16), L = rnd(.3, .7); pos.set([x, y, z, x + .05, y - L, z + .02], i * 6); }
   const rg = new THREE.BufferGeometry(); rg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const rain = new THREE.LineSegments(rg, new THREE.LineBasicMaterial({ color: 0xa9c8ff, transparent: true, opacity: .28, fog: false })); rain.frustumCulled = false; g.add(rain);
-  K.tickers.push((dt) => { if (!rain.visible) return; const p = rg.attributes.position.array; for (let i = 1; i < p.length; i += 3) { p[i] -= dt * 16; if (p[i] < -11) p[i] += 26; } rg.attributes.position.needsUpdate = true; });
+  const rain = new THREE.LineSegments(rg, new THREE.LineBasicMaterial({ color: 0xa9c8ff, transparent: true, opacity: .28, fog: false })); rain.frustumCulled = false; rain.userData.noAO = true; g.add(rain);
+  K.tickers.push((dt) => { if (!g.visible || !rain.visible) return; const p = rg.attributes.position.array; for (let i = 1; i < p.length; i += 3) { p[i] -= dt * 16; if (p[i] < -11) p[i] += 26; } rg.attributes.position.needsUpdate = true; });
   K.onMode.push((mode) => { rain.visible = mode === 'night'; });
   // Keep the skyline behind the apartment, even when orbiting through it.
   const bounds = towers.map(tower => new THREE.Box3().setFromObject(tower));
@@ -787,6 +910,7 @@ export function buildCity(K, scene) {
   }
   const intersection = new THREE.Vector3();
   return {
+    root: g,
     updateCutaway(eye) {
       if (lastEye.distanceToSquared(eye) < 1e-6) return;
       lastEye.copy(eye);

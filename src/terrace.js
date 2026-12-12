@@ -69,7 +69,7 @@ export function buildTerrace(K, M, floorRect, deck, roomWidth, roomDepth) {
   K.box(px + .09, -.32, pz + .018, width - .18, .017, .011, underwater, { cast: false, noNav: true });
   K.rect(0x6ac9e4, 1.6, 2.65, .18, [(px + pr) / 2, .12, pb - .26], [(px + pr) / 2, -.6, pz + .35]);
   K.tickers.push((dt, t) => { ripples.offset.set(t * .024, t * -.037); causticTime.value = t; });
-  K.onMode.push(mode => { causticPower.value = mode === 'day' ? .16 : .34; water.emissiveIntensity = mode === 'day' ? .08 : .33; });
+  K.onMode.push(mode => { causticPower.value = mode === 'day' ? .16 : mode === 'dusk' ? .24 : .34; water.emissiveIntensity = mode === 'day' ? .08 : mode === 'dusk' ? .19 : .33; });
 
   const rail = M.glass.clone(); rail.opacity = .19; rail.roughness = .16;
   const edgeLight = K.glow(0xffc999, 1.7, .08);

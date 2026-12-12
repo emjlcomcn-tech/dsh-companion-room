@@ -7,6 +7,9 @@ settings.json
 state.json
 qq-bridge-config.json
 *.log
+*.bak-*
+*.orig
+.DS_Store
 *.vrm
 *.glb
 face_*.webp
@@ -14,3 +17,6 @@ face_*.webp
 !/lib/models/face_closed.webp
 !/lib/models/face_smile.webp
 !/lib/models/face_talk.webp
+!/lib/r3d/loft-shell.glb
+tools/blender/loft-shell-preview.png
+docs/superpowers/

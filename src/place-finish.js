@@ -14,12 +14,12 @@ export function buildPlaceFinishes(K, M) {
   const grass = new THREE.MeshStandardMaterial({ ...TX.rep(TX.concrete({ tone: [.31, .42, .31], size: 256, seed: 38, contrast: .4 }), 2), roughness: .98, normalScale: new THREE.Vector2(.19, .19) });
   const city = new THREE.MeshBasicMaterial({ color: 0xe4f0ff, toneMapped: false });
   const skylines = {};
-  for (const mode of ['day', 'night']) {
+  for (const mode of ['day', 'dusk', 'night']) {
     const buildings = TX.skylineTex(mode, 45);
     skylines[mode] = TX.draw(1024, 512, (g, w, h) => {
       const sky = g.createLinearGradient(0, 0, 0, h);
-      sky.addColorStop(0, mode === 'day' ? '#82aed7' : '#152447');
-      sky.addColorStop(1, mode === 'day' ? '#dde9f1' : '#686383');
+      sky.addColorStop(0, mode === 'day' ? '#82aed7' : mode === 'dusk' ? '#2b385e' : '#152447');
+      sky.addColorStop(1, mode === 'day' ? '#dde9f1' : mode === 'dusk' ? '#c98874' : '#686383');
       g.fillStyle = sky; g.fillRect(0, 0, w, h);
       g.drawImage(buildings.image, 0, 0, w, h);
     });
@@ -28,8 +28,8 @@ export function buildPlaceFinishes(K, M) {
   const amber = K.glow(0xffbd79, 1.95, .55, 0xead5bb);
   const ice = K.glow(0x8cceee, 1.1, .15, 0x8298a1);
   K.onMode.push(mode => {
-    city.map = skylines[mode]; city.needsUpdate = true;
-    city.color.setHex(mode === 'day' ? 0xdfeafb : 0x6087a1);
+    city.map = skylines[mode] || skylines.night; city.needsUpdate = true;
+    city.color.setHex(mode === 'day' ? 0xdfeafb : mode === 'dusk' ? 0xd4a99a : 0x6087a1);
   });
   return { ...M, stone, paving, grass, city, amber, ice, standard, cloth };
 }
@@ -78,12 +78,12 @@ export function addVenueLighting(K, root, { outside = false, cinema = false } = 
   key.shadow.bias = -.00036; key.shadow.normalBias = .026; key.shadow.radius = 3;
   root.add(key, key.target, fill);
   K.onMode.push(mode => {
-    const day = mode === 'day';
-    key.color.setHex(cinema ? 0x91b5db : day ? 0xffe6c9 : 0xa9c4f4);
-    key.intensity = cinema ? .38 : day ? (outside ? 1.75 : 1.35) : .82;
-    fill.color.setHex(day ? 0xe3eef8 : 0x9bb5df);
-    fill.groundColor.setHex(day ? 0x938174 : 0x695658);
-    fill.intensity = cinema ? .72 : day ? 1.06 : .9;
+    const day = mode === 'day', dusk = mode === 'dusk';
+    key.color.setHex(cinema ? 0x91b5db : day ? 0xffe6c9 : dusk ? 0xffb47d : 0xa9c4f4);
+    key.intensity = cinema ? .38 : day ? (outside ? 1.75 : 1.35) : dusk ? (outside ? 1.25 : 1.05) : .82;
+    fill.color.setHex(day ? 0xe3eef8 : dusk ? 0xb9a8cf : 0x9bb5df);
+    fill.groundColor.setHex(day ? 0x938174 : dusk ? 0x7c5f56 : 0x695658);
+    fill.intensity = cinema ? .72 : day ? 1.06 : dusk ? .95 : .9;
   });
 }
 
@@ -97,5 +97,5 @@ export function venueLamp(K, M, x, y, z, { radius = .18, intensity = 5, color = 
   }
   const light = new THREE.PointLight(color, intensity, reach, 2);
   light.position.set(x, y - .10, z); K.parent.add(light);
-  K.onMode.push(mode => { light.intensity = mode === 'night' ? intensity : intensity * .36; });
+  K.onMode.push(mode => { light.intensity = mode === 'night' ? intensity : mode === 'dusk' ? intensity * .75 : intensity * .36; });
 }

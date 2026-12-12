@@ -1160,7 +1160,7 @@ function renderPanel() {
   feel.innerHTML = (S.feel.length ? S.feel : ['状态不错']).map((f) => `<span class="chip">${esc(f)}</span>`).join('') + (S.whim ? `<span class="chip">惦记着：${esc(S.whim.label)}</span>` : '')
   const th = S.thoughts[0]
   document.getElementById('latest').innerHTML = th
-    ? `<div class="thought">${esc(th.text)}</div><div class="meta"><span class="chip">${fmt(th.at)}</span>${th.mood ? `<span class="chip">${esc(th.mood)}</span>` : ''}${th.dream ? '<span class="chip dream">梦里</span>' : ''}${th.want ? `<span class="chip">想去：${esc(th.want)}</span>` : ''}${th.tell ? `<span class="chip tell">想跟主人说：${esc(th.tell)}${th.reach ? `（${esc(th.reach)}）` : ''}</span>` : ''}</div>`
+    ? `<div class="thought">${esc(th.text)}</div><div class="meta"><span class="chip">${fmt(th.at)}</span>${th.mood ? `<span class="chip">${esc(th.mood)}</span>` : ''}${th.dream ? '<span class="chip dream">梦里</span>' : ''}${th.want ? `<span class="chip">想去：${esc(th.wantLabel || th.want)}</span>` : ''}${th.tell ? `<span class="chip tell">想跟主人说：${esc(th.tell)}${th.reach ? `（${esc(th.reach)}）` : ''}</span>` : ''}</div>`
     : '<div class="small">还没想过事情。</div>'
   document.getElementById('err').textContent = S.lastErr ? '想事情出错：' + S.lastErr : ''
   const btn = document.getElementById('thinkBtn'); if (!btn.dataset.busy) btn.disabled = !!S.thinking
