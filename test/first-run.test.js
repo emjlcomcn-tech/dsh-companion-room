@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import net from 'node:net'
+import { Readable } from 'node:stream'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -27,13 +28,21 @@ test('fresh install binds an existing workspace and keeps each room state separa
   t.after(() => { Date.now = originalNow; delete process.env.DSH_HOME })
   const workspaces = [first, second]
   const tools = new Map()
+  let settingsRoute
   const { apply } = await import('../lib/index.js')
-  apply({ get: key => key === 'workspaceRegistry' ? { list: () => workspaces, get: id => workspaces.find(w => w.id === id) } : undefined,
+  apply({ get: key => key === 'workspaceRegistry' ? { list: () => workspaces, get: id => workspaces.find(w => w.id === id) } : key === 'webServer' ? { register: route => { settingsRoute = route; return () => {} } } : undefined,
     tools: { register: (spec, options) => tools.set(spec.name, { ...spec, when: options.when }) }, effect: creator => t.after(creator()) })
   const origin = 'http://127.0.0.1:' + port
   const get = path => fetch(origin + path, { redirect: 'manual' })
   const post = (path, value, requestOrigin = origin) => fetch(origin + path, { method: 'POST',
     headers: { origin: requestOrigin, 'content-type': 'application/json' }, body: JSON.stringify(value) })
+  const dshSettings = async (method, data, origin = 'http://localhost:6000') => {
+    const req = Readable.from(data ? [JSON.stringify(data)] : []); Object.assign(req, { method, url: '/api/dsh-companion-room/settings',
+      headers: { host: 'localhost:6000', origin, 'content-type': 'application/json' }, socket: { remoteAddress: '127.0.0.1' } })
+    let code, body
+    await settingsRoute.handler(req, { writeHead(status) { code = status }, end(text) { body = JSON.parse(text) } })
+    return { code, body }
+  }
   const settings = { displayName: '鲸泡', bedtime: '23:00', wakeup: '07:00', theme: 'cyber' }
   const actor = (id, cwd) => ({ agent: { session: { id, header: { cwd } } } })
 
@@ -69,6 +78,9 @@ test('fresh install binds an existing workspace and keeps each room state separa
   assert.equal(state.cat, null)
   assert.equal(state.career.status, 'searching')
   assert.equal(state.lighting, 'auto')
+  assert.equal((await dshSettings('GET')).body.config.followDailyPlan, false)
+  assert.equal((await dshSettings('POST', { followDailyPlan: true }, 'http://example.test')).code, 403)
+  assert.equal((await dshSettings('POST', { followDailyPlan: true })).body.config.followDailyPlan, true)
   assert.equal(state.feibi, null)
   assert.equal((await post('/api/setup', { ...settings, workspaceId: first.id, cat: true, catName: '绒团', lighting: 'night' })).status, 200)
   const customized = await (await get('/api/state')).json()
@@ -76,6 +88,12 @@ test('fresh install binds an existing workspace and keeps each room state separa
   assert.equal(customized.lighting, 'night')
   const look = tools.get('room_look')
   assert.equal(look.when(actor('a-2', first.path)), true)
+  const plan = tools.get('room_plan'), session = actor('a-2', first.path)
+  const date = (await dshSettings('GET')).body.agenda.todayDate
+  const items = [{ start: '12:00', end: '12:30', activity: '午后看书', roomAction: 'read' }]
+  assert.equal((await plan.execute({ date, items }, session)).text, '计划已保存。')
+  assert.equal((await dshSettings('GET')).body.agenda.today.items[0].roomAction, 'read')
+  assert.equal((await dshSettings('GET')).body.agenda.enabled, true)
   assert.equal(look.when(actor('new-session', first.path)), true)
   assert.equal(look.when(actor('b-1', second.path)), false)
   assert.match((await look.execute({}, actor('b-1', second.path))).text, /绑定/)
@@ -97,11 +115,36 @@ test('fresh install binds an existing workspace and keeps each room state separa
   assert.equal((await post('/api/setup', { ...settings, workspaceId: second.id })).status, 200)
   assert.equal((await (await get('/api/state')).json()).act.leisure, undefined)
   assert.equal(look.when(actor('a-2', first.path)), false)
+  assert.equal((await dshSettings('GET')).body.agenda.today, null)
   assert.equal(look.when(actor('b-1', second.path)), true)
   assert.equal((await post('/api/setup', { ...settings, workspaceId: first.id })).status, 200)
   const restored = await (await get('/api/state')).json()
   assert.equal(restored.act.leisure.kind, 'cafe')
   assert.equal(restored.career.status, 'at_home')
+  assert.equal((await dshSettings('GET')).body.agenda.today.items[0].activity, '午后看书')
   const saved = JSON.parse(await readFile(join(room, 'settings.json'), 'utf8'))
   assert.equal(saved.workspaceId, first.id)
+})
+
+test('a plan starts on time, protects manual activities and handles an after-midnight bedtime', async () => {
+  const { planTarget } = await import('../lib/room-agenda.js')
+  const { startAct, step } = await import('../lib/life.js')
+  const noon = new Date(2026, 6, 19, 12, 0).getTime()
+  assert.equal(planTarget(new Date(2026, 6, 19, 22, 45).getTime(), '23:00', 30), '2026-07-20')
+  assert.equal(planTarget(new Date(2026, 6, 19, 23, 55).getTime(), '00:15', 30), '2026-07-20')
+  assert.equal(planTarget(noon, '23:00', 30), '')
+  const cfg = { bedtime: '23:00', wakeup: '07:00', cat: false, followDailyPlan: true }
+  const make = (by) => {
+    const s = { lastTick: noon, needs: { satiety: 95, energy: 95, bladder: 95, hygiene: 95, fun: 95, social: 95 },
+      career: { status: 'at_home', history: [] }, queue: [], log: [] }
+    startAct(s, 'lounge', noon, { c: cfg, by, minutes: 30 })
+    return s
+  }
+  const env = { agenda: { day: {}, active: { roomAction: 'read', key: 'noon-read', until: noon + 15 * 60000 } } }
+  assert.equal(step(make('owner'), cfg, noon, env), null)
+  const s = make('sim')
+  assert.equal(step(s, cfg, noon, env), 'read')
+  assert.equal(s.act.by, 'calendar')
+  assert.equal(s.act.agendaKey, 'noon-read')
+  assert.equal(s.act.until, noon + 15 * 60000)
 })

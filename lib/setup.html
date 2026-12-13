@@ -31,6 +31,7 @@
       <label class="toggle"><input type="checkbox" id="cat">启用小猫</label>
       <label>小猫的名字<input id="catName" maxlength="20" autocomplete="off" placeholder="小猫"></label>
       <label class="toggle"><input type="checkbox" id="qqEnabled">使用该工作区已绑定的 QQ 私聊</label>
+      <label class="toggle"><input type="checkbox" id="followDailyPlan">睡前拟计划并按计划活动</label>
       <label class="toggle"><input type="checkbox" id="thoughts">用 DSH 的模型生成小屋心声</label>
       <small id="avatar"></small>
       <p id="feedback" role="status" hidden></p>
@@ -53,6 +54,7 @@
       field('qqEnabled').checked = config.qqEnabled && config.qqDetected
       field('qqEnabled').disabled = !config.qqDetected
       field('thoughts').checked = config.thoughts
+      field('followDailyPlan').checked = config.followDailyPlan === true
       field('avatar').textContent = config.avatar === 'dfy' ? '已找到大肥鱼模型。' : '已支持大肥鱼。模型文件可按说明添加。'
       save.disabled = config.workspaces.length === 0
       if (save.disabled) feedback('先在 DSH 中打开或创建一个工作区，然后刷新这里。')
@@ -66,6 +68,7 @@
         data.workspaceId = field('workspace').value
         data.qqEnabled = field('qqEnabled').checked
         data.thoughts = field('thoughts').checked
+        data.followDailyPlan = field('followDailyPlan').checked
         data.cat = field('cat').checked
         const res = await fetch('/api/setup', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(data) })
         const out = await res.json()
