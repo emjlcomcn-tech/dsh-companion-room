@@ -30,6 +30,7 @@ export function buildLeisureScene(K, M) {
   const cutaways = [];
   const groups = {};
   const flowerParts = {};
+  const streetTiles = [];
   function bench(x, z, upholstery = null) {
     K.box(x, .35, z, 1.65, .10, .64, M.walnut, { r: .025 });
     for (const dx of [.14, 1.43]) K.box(x + dx, .02, z + .09, .075, .33, .47, M.steel, { r: .011 });
@@ -131,10 +132,29 @@ export function buildLeisureScene(K, M) {
   }
   K.in(root, () => {
     build('path', () => {
-      boardwalk(); pathRail();
-      plantedTree(-2.75, -1.73, 141); plantedTree(2.7, -1.72, 232);
-      bench(.65, -1.29); pathLamp(-1.38, -1.22); pathLamp(2.89, 1.93);
-      plant(-2.8, 2.03, .92);
+      const asphalt = M.standard(0x414a5c, { roughness: .58, normalMap: M.paving.normalMap });
+      const windowLight = new THREE.MeshStandardMaterial({ color: 0xbfe1ef, emissive: 0x729eae, emissiveIntensity: .28, roughness: .24 });
+      const shopLight = new THREE.MeshStandardMaterial({ color: 0xe8aa8d, emissive: 0xc3727c, emissiveIntensity: .48 });
+      K.box(-5.25, -.095, .68, 10.5, .083, 2.6, asphalt, { r: .016 });
+      for (let i = 0; i < 5; i++) {
+        const tile = K.group();
+        streetTiles.push(tile);
+        K.in(tile, () => {
+          K.box(-1.6, -.04, -1.20, 3.2, .055, 1.88, M.paving);
+          K.box(-1.6, -.035, .59, 3.2, .085, .10, stone);
+          for (const x of [-1.58, -.52, .54]) K.box(x, .016, -1.19, .015, .006, 1.79, M.slab, { cast: false });
+          K.box(-.67, -.005, 1.61, 1.34, .008, .047, M.sheet, { cast: false });
+          K.box(-1.54, -.05, -3.2, 3.08, 3.65, 1.39, i % 2 ? M.charF : dark, { r: .035 });
+          K.box(-1.47, .28, -1.78, 2.94, 1.78, .07, M.steel, { r: .017 });
+          for (const x of [-1.34, -.59, .17, .91]) K.box(x, .35, -1.70, .58, 1.59, .032, windowLight);
+          K.box(-1.48, 2.14, -1.78, 2.96, .21, .26, i % 2 ? M.ice : shopLight, { r: .015 });
+          if (i % 2) pathLamp(.96, .37);
+          else {
+            K.box(.78, .01, -1.23, .55, .30, .34, stone, { r: .04 });
+            for (const x of [.90, 1.08, 1.23]) K.sph(x, .35, -1.05, .16, leaf, { scale: [.81, .62, .94], seg: 9 });
+          }
+        });
+      }
     });
     build('park', () => {
       boardwalk(); pathRail();
@@ -377,9 +397,26 @@ export function buildLeisureScene(K, M) {
       flowerParts.stem.visible = ['sprout', 'budding', 'bloom'].includes(activity.gardenStage);
       flowerParts.bud.visible = activity.gardenStage === 'budding';
       flowerParts.bloom.visible = activity.gardenStage === 'bloom';
-      this.azimuth = angleForArea(activity.area);
+      this.azimuth = activity.area === 'path' ? (activity.returning ? -27 : 39) : angleForArea(activity.area);
+      this.label = activity.area === 'path' ? '路上视角' : '外出全景';
     },
-    placement(activity, time) {
+    placement(activity, time, reducedMotion = false) {
+      if (activity.area === 'path') {
+        const direction = activity.returning ? -1 : 1;
+        const distance = reducedMotion ? 0 : time * .64 * direction;
+        for (const [i, tile] of streetTiles.entries()) tile.position.x = THREE.MathUtils.euclideanModulo(i * 3.2 - distance, 16) - 8;
+        return { position: new THREE.Vector3(0, y + .016, -.18), seat: 0,
+          pose: 'stand', yaw: direction === 1 ? 0 : Math.PI, walking: .72 };
+      }
+      if (activity.area === 'cinema') {
+        return { position: new THREE.Vector3(.39, y, 1.03), seat: .516, pose: 'sit', yaw: Math.PI / 2 };
+      }
+      if (activity.area === 'cafe' || activity.area === 'break') {
+        return { position: new THREE.Vector3(-.08, y, 1.02), seat: .516, pose: activity.pose, yaw: Math.PI / 2 };
+      }
+      if (activity.area === 'library' && ['read', 'sit'].includes(activity.pose)) {
+        return { position: new THREE.Vector3(.045, y, .39), seat: .491, pose: activity.pose, yaw: Math.PI };
+      }
       if (activity.area === 'gym') {
         const beat = Math.floor(time / 5) % 3;
         return { position: new THREE.Vector3(beat === 1 ? 2.2 : 0, y + (beat === 1 ? .31 : 0), beat === 1 ? -.25 : .4),
@@ -387,9 +424,9 @@ export function buildLeisureScene(K, M) {
       }
       const walking = activity.pose === 'walk';
       const x = walking ? Math.sin(time * .14) * 1.7 : 0;
-      const z = ['cafe', 'break'].includes(activity.area) ? 1.06 : activity.area === 'cinema' ? 1.06 : .4;
+      const z = .4;
       return { position: new THREE.Vector3(x, y, z), seat: activity.pose === 'sit' || activity.pose === 'read' ? .49 : 0,
-        pose: walking ? 'stand' : activity.pose, yaw: walking ? Math.cos(time * .14) >= 0 ? 0 : Math.PI : activity.area === 'cinema' ? Math.PI : ['cafe', 'break'].includes(activity.area) ? Math.PI / 2 : -Math.PI / 2,
+        pose: walking ? 'stand' : activity.pose, yaw: walking ? Math.cos(time * .14) >= 0 ? 0 : Math.PI : -Math.PI / 2,
         walking: walking ? .65 : 0 };
     },
   };

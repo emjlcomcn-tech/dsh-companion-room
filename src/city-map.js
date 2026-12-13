@@ -29,7 +29,7 @@ function locate(state) {
     }
     return { key: destination };
   }
-  if (act?.career && act.career.area !== 'home') {
+  if (act?.career?.area && act.career.area !== 'home') {
     const trip = act.id !== 'work_commute' ? null : act.label?.startsWith('下班回家') ? 'return' : 'out';
     return { key: 'office', trip };
   }
@@ -39,16 +39,29 @@ function locate(state) {
 // A simplified route through the map's streets, used only to display the current outing.
 function routeBetween(from, to) {
   const row = (place) => place.z < 0 ? -14.5 : 14.5;
-  const streetDoor = (place) => [place.x, place.z > 0 ? place.z - 7 : place.z + 6];
+  const streetDoor = (place) => [place.x, place.z + (place.z > 0 ? -10.8 : 10.8)];
   const start = row(from), end = row(to);
   const route = [streetDoor(from), [from.x, start]];
-  if (start !== end) route.push([0, start], [0, end]);
+  if (start !== end) {
+    const cost = x => Math.abs(from.x - x) + Math.abs(to.x - x);
+    const cross = [-32, 0, 32.5].reduce((best, x) => cost(x) < cost(best) ? x : best);
+    route.push([cross, start], [cross, end]);
+  }
   route.push([to.x, end], streetDoor(to));
-  return route;
+  return route.filter(([x, z], i) => i === 0 || x !== route[i - 1][0] || z !== route[i - 1][1]);
 }
 
 export function createCityMap(root, renderer, { openScene, enterPlace, dispatchPlace, low, reducedMotion }) {
   const { scene, setMode, update } = buildCityScenery(places, { low });
+  const whaleMarker = new THREE.Group();
+  scene.add(whaleMarker);
+  const halo = new THREE.Mesh(
+    new THREE.RingGeometry(1.55, 1.75, 40),
+    new THREE.MeshBasicMaterial({ color: 0x94e8fb, transparent: true, opacity: .9, side: THREE.DoubleSide })
+  );
+  halo.rotation.x = -Math.PI / 2;
+  halo.position.y = .03;
+  whaleMarker.add(halo);
   const camera = new THREE.OrthographicCamera(-75, 75, 48, -48, .1, 480);
   const composer = low ? null : new EffectComposer(renderer);
   if (composer) {
@@ -132,8 +145,8 @@ export function createCityMap(root, renderer, { openScene, enterPlace, dispatchP
     home.title = placeName('home'); home.setAttribute('aria-label', home.title);
     home.lastElementChild.textContent = home.title;
     live.textContent = `🐋 ${name}`;
-    showScene.textContent = `看${name}`;
-    showScene.hidden = key !== current.key;
+    showScene.textContent = current.trip ? '看她走路' : `看${name}`;
+    showScene.hidden = !state?.act || (!current.trip && key !== current.key);
     dispatch.hidden = !state?.cityDestinations?.includes(key);
     const arriving = current.trip === 'return' ? key === 'home' : key === current.key;
     const queued = key === agenda?.kind && agenda.pending && state?.leisure?.plan?.by === 'owner';
@@ -156,7 +169,7 @@ export function createCityMap(root, renderer, { openScene, enterPlace, dispatchP
       agendaLine.textContent = agenda?.pending ? `今天打算 · ${agenda.text}` : '';
     }
     root.querySelector('.cityDetail').hidden = false;
-    live.hidden = !current.trip;
+    live.hidden = !state?.act;
   }
 
   let w = 0, h = 0;
@@ -170,6 +183,9 @@ export function createCityMap(root, renderer, { openScene, enterPlace, dispatchP
       element.style.top = `${(1 - point.y) * h / 2}px`;
     }
   }
+
+  const savedPosition = new THREE.Vector3(), savedRotation = new THREE.Quaternion(), savedScale = new THREE.Vector3();
+  const render = () => composer ? composer.render() : renderer.render(scene, camera);
 
   return {
     resize(width, height) {
@@ -195,22 +211,48 @@ export function createCityMap(root, renderer, { openScene, enterPlace, dispatchP
       if (mode !== tone) { setMode(mode); root.dataset.tone = mode; tone = mode; }
       updateDetails();
     },
-    draw(time) {
+    draw(time, whale) {
       update(time, !reducedMotion.matches);
       controls.update();
       camera.updateMatrixWorld();
       for (const [key, { x, z, h: roof }] of Object.entries(places)) project(buttons.get(key), x, roof + 1.1, z - 1);
-      if (current.trip) {
+      if (!state?.act) { whaleMarker.visible = false; render(); return; }
+      const place = places[current.key];
+      let x = place.x + 2.4, z = place.z + (place.z > 0 ? -10.8 : 10.8), yaw = .75;
+      if (current.trip && lengths.length) {
         const { since, until } = state.act;
         const fraction = THREE.MathUtils.clamp((state.now + performance.now() - stateTime - since) / Math.max(1, until - since), 0, 1);
         let distance = totalLength * fraction;
         let i = 0;
         while (i < lengths.length - 1 && distance > lengths[i]) distance -= lengths[i++];
         const along = lengths[i] ? distance / lengths[i] : 0;
-        project(live, THREE.MathUtils.lerp(route[i][0], route[i + 1][0], along), 1.9, THREE.MathUtils.lerp(route[i][1], route[i + 1][1], along));
+        const [fromX, fromZ] = route[i], [toX, toZ] = route[i + 1];
+        x = THREE.MathUtils.lerp(fromX, toX, along);
+        z = THREE.MathUtils.lerp(fromZ, toZ, along);
+        yaw = Math.atan2(fromZ - toZ, toX - fromX);
       }
-      if (composer) composer.render();
-      else renderer.render(scene, camera);
+      whaleMarker.visible = true;
+      whaleMarker.position.set(x, .05, z);
+      project(live, x, whale ? 5.35 : 2, z);
+      if (!whale) { render(); return; }
+
+      // Render the already-animated model in map coordinates, then restore the room transform.
+      const parent = whale.parent;
+      savedPosition.copy(whale.position);
+      savedRotation.copy(whale.quaternion);
+      savedScale.copy(whale.scale);
+      whaleMarker.add(whale);
+      whale.position.set(0, 0, 0);
+      whale.rotation.set(0, yaw, 0);
+      whale.scale.multiplyScalar(3.6);
+      try { render(); }
+      finally {
+        if (parent) parent.add(whale); else whale.removeFromParent();
+        whale.position.copy(savedPosition);
+        whale.quaternion.copy(savedRotation);
+        whale.scale.copy(savedScale);
+        whale.updateMatrixWorld(true);
+      }
     },
   };
 }

@@ -6,15 +6,23 @@
 
 ## 安装
 
-从 [最新发布页](https://github.com/emjlcomcn-tech/dsh-companion-room/releases/latest) 下载 `dsh-companion-room-0.1.5.tgz`，在 DSH 桌面版的插件管理器里安装。新版已内置大肥鱼，完成首次设置就能显示。4K 教程在 [v0.1.4 发布页](https://github.com/emjlcomcn-tech/dsh-companion-room/releases/tag/v0.1.4)，安装时使用新版文件名。
+从 [最新发布页](https://github.com/emjlcomcn-tech/dsh-companion-room/releases/latest) 下载 `dsh-companion-room-0.1.6.tgz`，在 DSH 桌面版的插件管理器里安装。新版已内置大肥鱼，完成首次设置就能显示。4K 教程在 [v0.1.4 发布页](https://github.com/emjlcomcn-tech/dsh-companion-room/releases/tag/v0.1.4)，安装时使用新版文件名。
 
 如果使用命令行，先打开过一次桌面版以完成初始化，再完全退出桌面版，将下面的参数换成发布包的绝对路径。
 
 ```shell
-dsh plugin --profile desktop add "C:/path/to/dsh-companion-room-0.1.5.tgz"
+dsh plugin --profile desktop add "C:/path/to/dsh-companion-room-0.1.6.tgz"
 ```
 
 重开 DSH 后打开 [小屋](http://127.0.0.1:8791/)。首次打开会进入设置，选择工作区，填写角色称呼后保存。小屋页的「小屋设置」可以回到此页。端口冲突时，在本地生成的 `companion-room/settings.json` 修改 `port` 后重开 DSH。
+
+## v0.1.6 更新
+
+- 城市地图显示角色位置。通勤、外出和返程都有可切入的街景，影院、咖啡馆和图书室的坐姿也已校正。
+- 小屋设置可选择随时间、固定白天或固定夜景。
+- 求职仍从零开始。入职后可通过小屋活动决定请假、翘班、辞职或换工作，缺勤会计入剧情。
+
+已有安装可用新版安装包原地更新。工作区绑定和小屋存档保存在 DSH 的数据目录。
 
 ## 局域网访问
 

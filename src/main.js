@@ -522,7 +522,12 @@ function setMode(mode) {
   if (LOW) for (const l of K.lights) if (l.shadow && (l.isPointLight || l.isSpotLight)) { l.castShadow = false; l.userData.sh = false; }
   document.body.dataset.mode = mode;
 }
-const modeFor = (t) => { if (Q.get('tod')) return Q.get('tod') === 'day' ? 'day' : 'night'; const h = new Date(t).getHours(); return h >= 7 && h < 18 ? 'day' : 'night'; };
+const modeFor = (t, lighting) => {
+  if (Q.get('tod')) return Q.get('tod') === 'day' ? 'day' : 'night';
+  if (lighting === 'day' || lighting === 'night') return lighting;
+  const hour = new Date(t).getHours();
+  return hour >= 7 && hour < 18 ? 'day' : 'night';
+};
 setMode(modeFor(Date.now()));
 
 function resize() { Wd = stage.clientWidth; Ht = stage.clientHeight; if (!Wd || !Ht) return; camera.aspect = Wd / Ht; camera.updateProjectionMatrix(); renderer.setSize(Wd, Ht); composer.setSize(Wd, Ht); cityMap?.resize(Wd, Ht); }
@@ -803,6 +808,14 @@ function fitDuvet() {
   P.needsUpdate = true; g.computeVertexNormals(); g.computeBoundingSphere();
 }
 const BED = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(-1, 0, 0));
+function awayActivity(state) {
+  if (state?.act.id === 'work_commute') {
+    return { ...state.act.career, area: 'path', pose: 'walk', returning: state.act.label.startsWith('下班回家') };
+  }
+  if (state?.act.id === 'outing_return') return { ...state.act.leisure, returning: true };
+  return state?.act.leisure || state?.act.career;
+}
+
 function syncChar() {
   if (!S || !char.model) return;
   char.friendLook = 0;
@@ -814,7 +827,8 @@ function syncChar() {
   char.sofaSeat = false;
   if (awayScene) {
     sleepFitted = false;
-    const job = S.act.leisure || S.act.career, pl = awayScene.placement(job, char.t);
+    const job = awayActivity(S), pl = awayScene.placement(job, char.t, reducedMotion.matches);
+    if (job.area === 'path' && reducedMotion.matches) pl.walking = 0;
     char.walking = pl.walking || 0;
     if (pl.walking) char.walkPhase = char.t * 3;
     char.mood = null;
@@ -822,9 +836,9 @@ function syncChar() {
     char.sofaSeat = !!POSES[pl.pose].seat;
     char.setPose(pl.pose);
     char.place(pl.position, pl.yaw);
-    if (char.sofaSeat && job.area !== 'nap') char.root.position.z -= .07;
+    if (char.sofaSeat && !['nap', 'cinema', 'cafe', 'break', 'library'].includes(job.area)) char.root.position.z -= .07;
     const line = job.lines?.[Math.floor(char.t / 5) % job.lines.length];
-    char.chatTalking = !!line && !char.workRest;
+    char.chatTalking = !!line && !char.workRest && job.area !== 'cinema';
     room.setSleep(false); room.setCooking(false);
     return;
   }
@@ -1003,7 +1017,7 @@ const fmt = (t) => { const d = new Date(t); return `${String(d.getHours()).padSt
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function renderPanel() {
   const a = S.act, mins = Math.round((S.now - a.since) / 60000), th = S.thoughts[0];
-  if (cityOpen) cityMap.sync(S, modeFor(S.now));
+  if (cityOpen) cityMap.sync(S, modeFor(S.now, S.lighting));
   $('emo').textContent = a.emoji;
   const label = a.id === 'playfeibi'
     ? (friendPlay?.started ? '和菲比啾比聊天' : S.roommateChatFinished || a.since === finishedFriendEvent ? '刚和菲比啾比聊完' : '在客厅等菲比啾比')
@@ -1154,27 +1168,28 @@ async function poll() {
     return;
   }
   try {
-    const first = !S, wasSwimming = S?.act.id === 'swim', wasInWard = ward.visible, wasAway = awayScene, previousArea = S?.act.leisure?.area;
+    const first = !S, wasSwimming = S?.act.id === 'swim', wasInWard = ward.visible, wasAway = awayScene, previousArea = awayActivity(S)?.area;
     S = s;
     showCharacter();
     if (S.feibi && !feibiLoading) feibiLoading = feibi.load().then(addFeibiCredit).catch((e) => console.warn('菲比啾比加载失败', e));
     if (feibiCredit) feibiCredit.hidden = !S.feibi;
     void flushRoommateReport();
-    const atOffice = S.act.career && S.act.career.area !== 'home';
-    const outingArea = S.act.leisure?.area;
+    const outing = awayActivity(S);
+    const atOffice = S.act.career && outing?.area !== 'home' && outing?.area !== 'path';
+    const outingArea = S.act.leisure || S.act.id === 'work_commute' ? outing?.area : null;
     const atWardVisit = outingArea === 'hospital';
     office.root.visible = !!atOffice || outingArea === 'office';
     excursion.root.visible = !!outingArea && !office.root.visible && !atWardVisit;
     awayScene = atWardVisit ? wardVisit : office.root.visible ? office : excursion.root.visible ? excursion : null;
-    if (excursion.root.visible) excursion.show(S.act.leisure);
+    if (excursion.root.visible) excursion.show(outing);
     if (awayScene) {
       ward.visible = atWardVisit;
       careScene = null; careFade.style.opacity = '0';
       path = []; swimming = false; poolMotion = null; activityReached = true;
       clearWalkDestination(); setWalkMode(false);
-      if (wasAway !== awayScene || previousArea !== S.act.leisure?.area || first) { setFollow(false); changeView(fitAway); }
+      if (wasAway !== awayScene || previousArea !== outing?.area || first) { setFollow(false); changeView(fitAway); }
       lastSpotKey = `${S.act.id}|${S.act.since}`;
-      setMode(modeFor(S.now)); renderPanel(); $('hud').classList.remove('off');
+      setMode(modeFor(S.now, S.lighting)); renderPanel(); $('hud').classList.remove('off');
       return;
     }
     if (wasAway) { char.workRest = false; changeView(fitLiving); }
@@ -1212,7 +1227,7 @@ async function poll() {
         }
       }
     }
-    lastSpotKey = key; setMode(modeFor(S.now)); renderPanel(); $('hud').classList.remove('off');
+    lastSpotKey = key; setMode(modeFor(S.now, S.lighting)); renderPanel(); $('hud').classList.remove('off');
   } catch (error) {
     console.error('小屋画面同步失败', error);
     $('lbl').textContent = '小屋在线，画面更新遇到问题';
@@ -1238,7 +1253,7 @@ function setCityOpen(on) {
       openScene: () => { setCityOpen(false); resetView(); }, enterPlace: enterMapPlace, dispatchPlace: dispatchMapPlace,
       low: LOW, reducedMotion,
     });
-    cityMap.sync(S, modeFor(S?.now ?? Date.now()));
+    cityMap.sync(S, modeFor(S?.now ?? Date.now(), S?.lighting));
   }
   cityOpen = on;
   controls.enabled = !on;
@@ -1269,7 +1284,7 @@ function leaveMapPlace(toMap) {
 }
 function renderMapVisit() {
   const { kind } = mapVisit;
-  const liveOuting = S?.act.leisure;
+  const liveOuting = awayScene === excursion ? awayActivity(S) : null;
   const showOffice = kind === 'office', showWard = kind === 'hospital', showHome = kind === 'home';
   const showOuting = !showHome && !showWard && !showOffice;
   const isLive = showHome ? !awayScene && !ward.visible : showWard ? ward.visible : showOffice ? awayScene === office : liveOuting?.area === kind;
@@ -1373,7 +1388,7 @@ function frame() {
   if (STILL && window.__ready && !window.__warm) { window.__warm = 1; if (!swimming) path = []; for (let i = 0; i < 90; i++) { stepWalk(1 / 30); syncChar(); char.update(1 / 30); stepFollow(1 / 30); controls.update(); } }
   animateCareScene(dt); stepWalk(dt); updateFriendPlay(dt); syncChar(); stepCat(dt); K.tick(dt, t); char.update(dt); stepFollow(dt); controls.update(); final.uniforms.time.value = t; shafts.tick(t);
   updateFeibi(dt);
-  if (cityOpen) cityMap.draw(t);
+  if (cityOpen) cityMap.draw(t, char.model ? char.root : null);
   else if (mapVisit) renderMapVisit();
   else { composer.render(); placeBubble(); }
   if (STILL) { if (window.__ready && ++nf >= 3) { window.__done = true; if (SHARE) { ping('upload'); uploadShot(); } return; } setTimeout(frame, 30); return; }

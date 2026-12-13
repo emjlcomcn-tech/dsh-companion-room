@@ -27,6 +27,7 @@
         <label>起床时间<input type="time" id="wakeup" required></label>
       </div>
       <label>风格<select id="theme"><option value="cozy">暖色小屋</option><option value="cyber">赛博夜城</option></select></label>
+      <label>光照<select id="lighting"><option value="auto">随时间自动</option><option value="day">固定白天</option><option value="night">固定夜景</option></select></label>
       <label class="toggle"><input type="checkbox" id="cat">启用小猫</label>
       <label>小猫的名字<input id="catName" maxlength="20" autocomplete="off" placeholder="小猫"></label>
       <label class="toggle"><input type="checkbox" id="qqEnabled">使用该工作区已绑定的 QQ 私聊</label>
@@ -47,7 +48,7 @@
       field('workspace').add(new Option('选择工作区', ''))
       for (const { id, title } of config.workspaces) field('workspace').add(new Option(title || id, id))
       field('workspace').value = config.workspaceId || ''
-      for (const key of ['displayName','bedtime','wakeup','theme','catName']) field(key).value = config[key]
+      for (const key of ['displayName','bedtime','wakeup','theme','lighting','catName']) field(key).value = config[key]
       field('cat').checked = config.cat
       field('qqEnabled').checked = config.qqEnabled && config.qqDetected
       field('qqEnabled').disabled = !config.qqDetected
@@ -61,7 +62,7 @@
       save.disabled = true
       feedback('正在保存……')
       try {
-        const data = Object.fromEntries(['displayName','bedtime','wakeup','theme','catName'].map(key => [key, field(key).value]))
+        const data = Object.fromEntries(['displayName','bedtime','wakeup','theme','lighting','catName'].map(key => [key, field(key).value]))
         data.workspaceId = field('workspace').value
         data.qqEnabled = field('qqEnabled').checked
         data.thoughts = field('thoughts').checked
