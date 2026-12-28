@@ -25,7 +25,12 @@ button,a.btn{font:inherit;color:var(--tx);background:var(--card);border:1px soli
 body.panel-off #panel{margin-right:-360px}
 h3{margin:16px 0 8px;font-size:13px;color:var(--mut);font-weight:600;letter-spacing:.04em}h3:first-child{margin-top:0}
 .thought{font-size:15px}.meta{margin-top:6px;display:flex;flex-wrap:wrap;gap:5px}.small{color:var(--mut);font-size:12px}
-#needs{display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px;align-items:center}.bar{height:7px;border-radius:9px;background:rgba(255,255,255,.08);overflow:hidden}.bar i{display:block;height:100%;background:var(--cy);border-radius:9px}.bar i.mid{background:#ffd166}.bar i.low{background:#ff5a6e}.num{color:var(--mut);font-variant-numeric:tabular-nums;font-size:12px}
+#needs{display:grid;gap:10px}.need{display:grid;grid-template-columns:3em 1fr 2em;gap:5px 8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}.need .small{grid-column:1/-1}.need button{grid-column:1/-1;justify-self:start;padding:3px 8px;font-size:12px}.bar{height:7px;border-radius:9px;background:rgba(255,255,255,.08);overflow:hidden}.bar i{display:block;height:100%;background:var(--cy);border-radius:9px}.bar i.mid{background:#ffd166}.bar i.low{background:#ff5a6e}.num{color:var(--mut);font-variant-numeric:tabular-nums;font-size:12px;text-align:right}
+#residents{margin-bottom:14px}#residentSelect{display:block;width:100%;margin:5px 0;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:#151a28;color:var(--tx);font:inherit}#residentActivity,#careFeedback{margin:6px 0;min-height:1em}#sleepTogether{font-size:12px}
+#doorNotice{position:absolute;left:14px;bottom:76px;max-width:min(70%,320px);padding:6px 10px;background:var(--card);border-radius:8px;pointer-events:none}
+#roomItemList{display:flex;flex-wrap:wrap;gap:6px}#roomItemList button{padding:4px 8px;font-size:12px}
+#roomItemDetails{margin:8px 0 0}#qbtn{max-width:100%;font:inherit;color:var(--tx);background:#171a2a;border:1px solid var(--line);border-radius:10px;padding:5px 7px}
+#roomNotebook{margin:16px 0}#roomNotebook summary{cursor:pointer}#roomNotebook textarea{display:block;width:100%;max-width:100%;margin:8px 0;padding:7px;color:inherit;background:transparent;border:1px solid var(--line);border-radius:8px;font:inherit}#notebookEntries p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}#notebookEntries blockquote{margin:4px 0;padding-left:8px;border-left:2px solid var(--line);font-size:.9em;white-space:pre-wrap;overflow-wrap:anywhere}
 ul{list-style:none;margin:0;padding:0}li{padding:7px 0;border-bottom:1px solid var(--line)}li .t{color:var(--mut);margin-right:8px;font-variant-numeric:tabular-nums;font-size:12px}
 #neighbors{margin:16px 0;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#151a28}#neighbors summary{cursor:pointer;font-weight:600;color:#f0eaf6}#neighbors .small{margin-top:4px}#neighbors li:last-child{border-bottom:0}
 #err{color:#ff8a98;font-size:12px}#foot,#credit{color:var(--mut);font-size:11px;margin-top:14px}
@@ -62,7 +67,7 @@ body.city-open :is(#panel,#hud,#toggle,#walkControls,#bubble,#feibiBubble),body.
     <div id="bubble" style="display:none"><span class="tg"></span><span class="tx"></span></div>
     <div id="feibiBubble" hidden></div>
     <button id="toggle">☰ 她在想什么</button>
-    <div id="walkControls"><p id="walkHint" role="status" hidden></p><div id="dfyModelError" role="status"></div><div id="btns"><button id="walkBtn" aria-pressed="false">指定位置</button><button id="resumeBtn" hidden>恢复自动活动</button><button id="swimBtn">去游泳</button><button id="focusBtn">👀 看她</button><button id="feibiBtn" hidden>找菲比啾比</button><button id="friendBtn" hidden>让她们聊会儿</button><button id="livingBtn">客厅视角</button><button id="viewBtn">🏠 全景</button><button id="cityBtn" aria-controls="cityMap">城市地图</button><a id="roomSettings" class="btn" href="/setup" hidden>小屋设置</a><button id="qbtn"></button></div></div>
+    <div id="walkControls"><p id="walkHint" role="status" hidden></p><div id="dfyModelError" role="status"></div><div id="btns"><button id="walkBtn" aria-pressed="false">指定位置</button><button id="resumeBtn" hidden>恢复自动活动</button><button id="swimBtn">去游泳</button><button id="focusBtn">👀 看她</button><button id="feibiBtn" hidden>找菲比啾比</button><button id="friendBtn" hidden>让她们聊会儿</button><button id="livingBtn">客厅视角</button><button id="viewBtn">🏠 全景</button><button id="cityBtn" aria-controls="cityMap">城市地图</button><a id="roomSettings" class="btn" href="/setup" hidden>小屋设置</a><select id="qbtn" aria-label="画质"><option value="high">画质：高</option><option value="low">省电 · 30 帧</option><option value="eco">轻量 · 20 帧</option></select></div></div>
     <section id="cityMap" aria-label="城市地图" hidden>
       <div class="citySurface" aria-hidden="true"></div>
       <div class="cityLabels"></div>
@@ -73,18 +78,55 @@ body.city-open :is(#panel,#hud,#toggle,#walkControls,#bubble,#feibiBubble),body.
       <div class="cityHelp">拖动平移 · 滚轮缩放 · 右键旋转</div>
     </section>
     <div id="cityVisit" hidden><p id="cityVisitName" role="status"></p><button id="visitBack">回到地图</button><button id="visitWatch">看大肥鱼</button></div>
-    <div id="loading">小屋加载中……</div>
+    <div id="doorNotice" class="small" hidden></div><div id="loading">小屋加载中……</div>
   </div>
   <aside id="panel">
-    <h3>刚才在想</h3><div id="latest"></div><div id="err"></div>
-    <p><button id="thinkBtn">让她现在想一下</button></p>
-    <h3>身体状态</h3><div id="needs"></div>
-    <details id="neighbors" open hidden><summary>街区日常</summary><ul id="neighborNotes"></ul></details>
-    <h3>今天想过的</h3><ul id="thoughts"></ul>
-    <h3>今天做过的</h3><ul id="log"></ul>
+    <div id="residents" hidden>
+      <label for="residentSelect">住户</label><select id="residentSelect"></select>
+      <p id="residentActivity" class="small"></p><button id="sleepTogether" hidden>和主住户一起睡</button>
+    </div>
+    <div id="mainThought"><h3>刚才在想</h3><div id="latest"></div><div id="err"></div>
+    <p><button id="thinkBtn">让她现在想一下</button></p></div>
+    <h3>她自己的小计划</h3><div id="personalProject"></div>
+    <p id="roomAfternoon" class="small" hidden></p>
+    <ul id="householdHabits" hidden></ul>
+    <details id="roomNotebook" hidden>
+      <summary>小屋留言簿</summary>
+      <p id="notebookEmpty" class="small">留言簿还是空的。</p>
+      <ul id="notebookEntries"></ul>
+      <form id="notebookForm">
+        <small id="notebookReply"></small><button type="button" id="notebookCancelReply" hidden>取消回复</button>
+        <label for="notebookText">留句话</label>
+        <textarea id="notebookText" rows="3" maxlength="280" required></textarea>
+        <button type="submit">写入留言簿</button>
+      </form>
+      <p id="notebookFeedback" class="small" role="status"></p>
+    </details>
+    <section id="roomItems" hidden>
+      <h3>屋里的小东西</h3><div id="roomItemList"></div>
+      <p id="roomItemDetails" role="status" hidden></p>
+    </section>
+    <section id="roomConnections" hidden>
+      <h3>邻里和约定</h3><ul id="connectionDetails"></ul>
+      <form id="agreementForm" hidden>
+        <label>想改到 <input type="datetime-local" name="startsAt" required></label>
+        <button type="submit">记下提议</button> <button type="button" id="closeAgreementForm">收起</button>
+      </form>
+      <p id="agreementFeedback" class="small" role="status"></p>
+    </section>
+    <h3>小屋今日动态</h3><ul id="todayActivity"></ul>
+    <h3>身体状态</h3><p id="careFeedback" class="small" role="status"></p><div id="needs"></div>
+    <details id="neighbors" open hidden>
+      <summary>街区日常</summary><ul id="neighborNotes"></ul>
+      <section id="bakeryStory" hidden><h3 id="bakeryStoryTitle"></h3><ul id="bakeryStoryEntries"></ul></section>
+    </details>
+    <div id="mainHistory"><h3>今天想过的</h3><ul id="thoughts"></ul>
+    <details><summary>今天的完整记录</summary><ul id="log"></ul></details></div>
     <div id="foot"></div>
     <div id="credit">点「指定位置」后轻点空地，角色会走到标记处。点「恢复自动活动」回到当前作息。左键拖动转视角，右键拖动（手机两指拖动）平移，滚轮或双指缩放。点「看她」或双击她跟随，点「全景」复位。角色模型：<span id="dfyCredit"></span></div>
   </aside>
 </div>
+<script defer src="/r3d/room-agreement-controls.js"></script>
+<script defer src="/r3d/room-notebook-controls.js"></script>
 <script type="module" src="/r3d/app.js"></script>
 </body></html>

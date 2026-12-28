@@ -30,6 +30,7 @@ export function buildLeisureScene(K, M) {
   const cutaways = [];
   const groups = {};
   const flowerParts = {};
+  let tastingPlate;
   const streetTiles = [];
   function bench(x, z, upholstery = null) {
     K.box(x, .35, z, 1.65, .10, .64, M.walnut, { r: .025 });
@@ -313,6 +314,18 @@ export function buildLeisureScene(K, M) {
       framedArt(rear, -.48, 1.06, .83, 1.07, 43, ['#be8667', '#aa5f41', '#e1c499', '#f2e2c9']);
       K.box(1.20, .899, -.54, .24, .135, .30, M.blackGlass, { r: .015 });
       K.box(1.251, 1.035, -.485, .145, .004, .12, M.ice, { cast: false });
+      tastingPlate = K.group();
+      tastingPlate.name = 'bakery-tasting-plate';
+      tastingPlate.visible = false;
+      K.in(tastingPlate, () => {
+        K.cyl(.94, .896, -.35, .179, .152, .018, M.ceramic, { seg: 24 });
+        const crumb = mat(0xeeb674, { roughness: .78 }), orangePeel = mat(0xed8730, { roughness: .64 });
+        for (const [x, z, turn] of [[.85, -.42, .11], [.96, -.40, -.22], [.99, -.30, .20]]) {
+          K.box(x, .914, z, .089, .048, .062, crumb, { r: .005, rot: [0, turn, 0] });
+          K.box(x, .962, z, .086, .007, .058, crust, { r: .003, rot: [0, turn, 0] });
+          K.box(x + .033, .969, z + .022, .023, .005, .007, orangePeel, { cast: false, rot: [0, turn + .52, 0] });
+        }
+      });
       K.box(-1.77, .012, 1.85, 2.6, .02, .91, M.cloth(0x627476), { r: .012 });
       venueLamp(K, M, -1.94, 2.09, -.66, { intensity: 5.6, mount: rear });
       venueLamp(K, M, .10, 2.09, -.66, { intensity: 5.6, mount: rear });
@@ -397,6 +410,7 @@ export function buildLeisureScene(K, M) {
       flowerParts.stem.visible = ['sprout', 'budding', 'bloom'].includes(activity.gardenStage);
       flowerParts.bud.visible = activity.gardenStage === 'budding';
       flowerParts.bloom.visible = activity.gardenStage === 'bloom';
+      tastingPlate.visible = activity.area === 'bakery' && activity.bakeryChapter?.id === 'tasting';
       this.azimuth = activity.area === 'path' ? (activity.returning ? -27 : 39) : angleForArea(activity.area);
       this.label = activity.area === 'path' ? '路上视角' : '外出全景';
     },

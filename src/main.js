@@ -25,6 +25,7 @@ import { buildOffice } from './office.js';
 import { buildLeisureScene } from './leisure-scene.js';
 import { addVenueLighting, buildPlaceFinishes, buildVenueShell, venueLamp } from './place-finish.js';
 import { createCityMap } from './city-map.js';
+import { installRoomItems } from './room-items.js';
 
 const $ = (id) => document.getElementById(id);
 const Q = new URLSearchParams(location.search), STILL = Q.has('still');
@@ -37,17 +38,21 @@ const ping = (s, fail) => { if (PING) fetch('/api/shot-ping?' + shotQuery + '&s=
 if (PING) { addEventListener('error', (e) => ping('error', e.message || e.error)); addEventListener('unhandledrejection', (e) => ping('error', e.reason?.message || e.reason)); ping('boot'); }
 let saved = null; try { saved = localStorage.getItem('room3d-q'); } catch {}
 const mobile = /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent);
-const LOW = (Q.get('q') || saved || (mobile ? 'low' : 'high')) === 'low';
+const requestedQuality = Q.get('q') || (STILL ? 'high' : saved || 'low');
+const quality = ['high', 'low', 'eco'].includes(requestedQuality) ? requestedQuality : 'low';
+const ECO = quality === 'eco', LOW = quality !== 'high';
 const stage = $('stage');
 let Wd = stage.clientWidth || innerWidth || 1600, Ht = stage.clientHeight || innerHeight || 1000;
+const pixelRatio = () => STILL ? 1 : ECO ? Math.min(devicePixelRatio, .9, Math.sqrt(1280 * 720 / (Wd * Ht)))
+  : LOW ? Math.min(devicePixelRatio, 1, Math.sqrt(1920 * 1080 / (Wd * Ht))) : Math.min(devicePixelRatio, 2);
 let cityMap = null, cityOpen = false, mapVisit = null;
 
 let renderer;
-try { renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: STILL, powerPreference: 'high-performance' }); }
+try { renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: STILL, powerPreference: ECO ? 'low-power' : 'high-performance' }); }
 catch (e) { if (PING) { ping('webgl', 'WebGL 开不起来：' + (e?.message || e)); throw e; } location.replace('/classic'); throw e; }
 if (PING) { const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info'); ping('gl:' + (ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : 'unknown').slice(0, 50)); }
-renderer.setPixelRatio(STILL ? 1 : Math.min(devicePixelRatio, LOW ? 1.25 : 2)); renderer.setSize(Wd, Ht);
-renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.setPixelRatio(pixelRatio()); renderer.setSize(Wd, Ht);
+renderer.shadowMap.enabled = !ECO; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 // Neutral 比 ACES 颜色更干净、不发灰发橙，接近二游那种通透的观感
 renderer.toneMapping = THREE.NeutralToneMapping;
 stage.appendChild(renderer.domElement);
@@ -105,7 +110,7 @@ for (const m of ['night', 'day']) { const t = TX.envEquirect(m); t.mapping = THR
 const sky = { night: TX.skyTex('night'), day: TX.skyTex('day') };
 const hemi = new THREE.HemisphereLight(0x3a4680, 0x1a1210, .4); scene.add(hemi);
 const sun = new THREE.DirectionalLight(0x8fa8ff, 1.5); sun.target.position.set(4, 0, 4);
-sun.castShadow = true; sun.shadow.mapSize.set(LOW ? 1024 : 2048, LOW ? 1024 : 2048); Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 70 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = .03; sun.shadow.radius = 4;
+sun.castShadow = true; sun.shadow.mapSize.setScalar(LOW ? 512 : 2048); Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 70 }); sun.shadow.bias = -0.0004; sun.shadow.normalBias = .03; sun.shadow.radius = 4;
 scene.add(sun, sun.target);
 // 光柱从迎光侧的实际窗洞出发。
 const SUN_DAY = new THREE.Vector3(21, 11.6, -17), SUN_NIGHT = new THREE.Vector3(-16, 11, -5);
@@ -234,11 +239,19 @@ controls.addEventListener('change', updateCutaway);
 updateCutaway();
 // 跟着她：视角中心慢慢挪到她身上（头和脚的中间），镜头拉到 4.5m 以内，之后她走到哪跟到哪；右键平移或点「全景」就退出
 let follow = false;
-const herPoint = (out) => { if (!char.model) return out.set(pos.x, (pos.z || 0) + .6, pos.y); char.bones.headx.getWorldPosition(out); out.add(char.root.position).multiplyScalar(.5); out.y = Math.max(out.y, (pos.z || 0) + .45); return out; };
+const herPoint = (out) => {
+  const focused = selectedWorkspace ? residentFigures.get(selectedWorkspace)?.figure : char;
+  if (!focused?.model || !focused.root.visible) return null;
+  focused.bones.headx.getWorldPosition(out);
+  out.add(focused.root.position).multiplyScalar(.5);
+  if (focused === char) out.y = Math.max(out.y, (pos.z || 0) + .45);
+  return out;
+};
 const _hp = new THREE.Vector3(), _off = new THREE.Vector3();
 function stepFollow(dt) {
   if (!follow) return;
-  herPoint(_hp); const k = 1 - Math.exp(-dt * 3.5);
+  if (!herPoint(_hp)) return;
+  const k = 1 - Math.exp(-dt * 3.5);
   _v.copy(_hp).sub(controls.target).multiplyScalar(k); controls.target.add(_v); camera.position.add(_v);
   _off.copy(camera.position).sub(controls.target); const L = _off.length(); if (L > 4.5) camera.position.copy(controls.target).addScaledVector(_off, (L + (4.5 - L) * k) / L);
 }
@@ -251,17 +264,36 @@ const resetView = () => changeView(mapVisit ? fitVisit : awayScene ? fitAway : w
 renderer.domElement.addEventListener('pointerdown', (e) => { if (e.button === 2 || e.shiftKey || e.ctrlKey || e.metaKey) setFollow(false); });
 // 双击她 = 看她；双击别处 = 复位
 const _ray = new THREE.Raycaster(), _ndc = new THREE.Vector2();
+const roomItems = installRoomItems(scene, renderer.domElement, camera, {
+  focus: (point, angle, elevation, distance) => {
+    point[1] += .10;
+    changeView(() => frameCamera(point, angle, elevation, distance, 42));
+  },
+  canInspect: () => !SHARE && !cityOpen && !mapVisit && !awayScene && !ward.visible && !careScene && !pickingWalk,
+  reveal: () => {
+    if (document.body.classList.contains('panel-off')) $('toggle').click();
+  },
+});
 renderer.domElement.addEventListener('dblclick', (e) => {
   if (mapVisit) { resetView(); return; }
   if (pickingWalk) return;
   const r = renderer.domElement.getBoundingClientRect(); _ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); _ray.setFromCamera(_ndc, camera);
   if (feibi.root.visible && _ray.intersectObject(feibi.root, true).length) { greetFeibi(); return; }
-  const hit = char.model && _ray.intersectObject(char.root, true).length;
-  if (hit) setFollow(true); else resetView();
+  const visible = [char, ...Array.from(residentFigures.values(), member => member.figure)].filter(figure => figure.model && figure.root.visible);
+  const roots = new Map(visible.map(figure => [figure.root, figure]));
+  const hit = _ray.intersectObjects([...roots.keys()], true)[0];
+  if (!hit) { resetView(); return; }
+  let node = hit.object;
+  while (node && !roots.has(node)) node = node.parent;
+  const figure = roots.get(node);
+  const id = [...residentFigures].find(([, member]) => member.figure === figure)?.[0] || '';
+  selectResident(id, true);
 });
 
 const characterSettings = { base: Q.get('r3dbase') || '/r3d/', height: 1.25, anisotropy: Math.min(LOW ? 4 : 8, renderer.capabilities.getMaxAnisotropy()) };
 const char = new DFY(scene, characterSettings);
+const residentFigures = new Map();
+let selectedWorkspace = '';
 const characterCredit = '「大肥鱼」by 不想待在银河系';
 const settingsButton = $('roomSettings');
 settingsButton.hidden = !['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname);
@@ -320,7 +352,11 @@ function chooseRoommateChat() {
   const nearCat = cat.root.visible && feibi.root.position.distanceTo(cat.root.position) < 2.2;
   const context = activity === 'read' ? 'book' : activity === 'music' ? 'music'
     : (nearCat || S.cat && ['petcat', 'playcat'].includes(activity)) ? 'cat' : activity === 'window' ? 'curtain' : '';
-  let topic = context;
+  const previous = S.roomSocial?.feibiChat;
+  const recent = previous && S.now - previous.at >= 20 * 60000 && S.now - previous.at < 3 * 86400000;
+  const bookmark = S.roomSocial?.bookmark;
+  let topic = recent && previous.topic === 'curtain' ? 'curtain_followup'
+    : recent && previous.topic === 'book' && bookmark?.from === FEIBI_NAME && bookmark.usedAt ? 'book_followup' : context;
   if (!topic || topic === lastRoommateTopic) {
     do { topic = householdTopics[nextHouseholdTopic++ % householdTopics.length]; } while (topic === lastRoommateTopic);
   }
@@ -359,9 +395,10 @@ async function flushRoommateReport() {
     reportingRoommateChat = false;
   }
 }
+const feibiBusy = () => ['rest', 'eat', 'read'].includes(S?.feibi?.id);
 function canPlayTogether() {
   return !!(S?.on && !SHARE && !STILL && !WARD_PREVIEW && !ward.visible && !careScene && !awayScene &&
-    char.model && feibi.root.visible && !swimming && !poolMotion && !walkDestination &&
+    char.model && feibi.root.visible && !feibiBusy() && !swimming && !poolMotion && !walkDestination &&
     !path.length && activityReached && friendIdle.has(S.act.id) && placeFor(S.act).p[2] === 0);
 }
 function startFriendPlay(framePair = false) {
@@ -388,14 +425,14 @@ function startFriendPlay(framePair = false) {
   }
   return false;
 }
-friendButton?.addEventListener('click', () => { if (!startFriendPlay(true)) updateWalkHint('等大肥鱼在一楼有空时，她们就能聊会儿'); });
+friendButton?.addEventListener('click', () => { if (!startFriendPlay(true)) updateWalkHint('等两位在一楼都有空时，就能聊会儿'); });
 function updateFriendPlay(dt) {
   const ready = canPlayTogether();
   const event = activeFriendEvent();
   if (friendButton) {
     friendButton.hidden = !feibi.root.visible;
     friendButton.disabled = !ready || !!friendPlay;
-    friendButton.title = ready ? '' : '大肥鱼在一楼有空时可以聊会儿';
+    friendButton.title = ready ? '' : feibiBusy() ? '菲比啾比在忙自己的事，等她有空再聊' : '等两位都空闲再聊';
   }
   if (!friendPlay) {
     if (event !== null) {
@@ -465,8 +502,9 @@ function addFeibiCredit() {
   $('credit').append(feibiCredit);
 }
 
-const composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
+const composer = ECO ? null : new EffectComposer(renderer);
+const renderRoom = () => composer ? composer.render() : renderer.render(scene, camera);
+composer?.addPass(new RenderPass(scene, camera));
 if (!LOW) {
   const gtao = new GTAOPass(scene, camera, Wd, Ht);
   gtao.updateGtaoMaterial({ radius: .55, distanceExponent: 1.4, thickness: 1.2, scale: 1.25, samples: 16, screenSpaceRadius: false });
@@ -474,13 +512,14 @@ if (!LOW) {
   gtao.overrideVisibility = function () { ov(); scene.traverse((o) => { if (o.userData.noAO) o.visible = false; }); };
   composer.addPass(gtao);
 }
-const bloom = new UnrealBloomPass(new THREE.Vector2(Wd, Ht), .42, .6, 1.0); composer.addPass(bloom);
-composer.addPass(new OutputPass());
-if (LOW) {
+const bloom = LOW ? null : new UnrealBloomPass(new THREE.Vector2(Wd, Ht), .42, .6, 1.0);
+if (bloom) composer.addPass(bloom);
+composer?.addPass(new OutputPass());
+if (LOW && !ECO) {
   const fxaa = new ShaderPass(FXAAShader);
   fxaa.setSize = (width, height) => fxaa.uniforms.resolution.value.set(1 / Math.max(1, width), 1 / Math.max(1, height));
   composer.addPass(fxaa);
-} else composer.addPass(new SMAAPass(Wd, Ht));
+} else if (!LOW) composer.addPass(new SMAAPass(Wd, Ht));
 const final = new ShaderPass({
   // 调色：暗部 / 亮部分别染色（split toning）、饱和度、对比度、暗角，昼夜各一套
   uniforms: { tDiffuse: { value: null }, time: { value: 0 }, grain: { value: .005 }, shTint: { value: new THREE.Vector3(.92, 1, 1.1) }, hiTint: { value: new THREE.Vector3(1.06, 1, .93) }, sat: { value: 1.08 }, con: { value: 1.07 }, vig: { value: .85 }, lift: { value: new THREE.Vector3(0, 0, 0) } },
@@ -496,25 +535,27 @@ const final = new ShaderPass({
       col*=1.-r2*vig;
       float n=fract(sin(dot(vUv*vec2(1921.,1081.)+fract(time)*17.,vec2(12.9898,78.233)))*43758.5453);
       col+=(n-.5)*grain; gl_FragColor=vec4(col,1.); }` });
-composer.addPass(final);
+composer?.addPass(final);
 
 let MODE = null;
 function setMode(mode) {
   if (mode === MODE) return; MODE = mode;
   K.setMode(mode); scene.environment = envs[mode]; scene.background = sky[mode];
   const u = final.uniforms, night = mode === 'night';
-  shafts.group.visible = !night; bounce.intensity = night ? 0 : 1.1;
+  shafts.group.visible = !night && !ECO; bounce.intensity = night ? 0 : 1.1;
   if (floorRefl) floorRefl.material.uniforms.strength.value = night ? .45 : .2;
   if (night) {
     // 夜里：冷色月光 + 城市蓝紫环境光打底，暖灯只做点缀；暗部压青蓝，避免整屋发橙
     scene.environmentIntensity = .34; hemi.color.set(0x6186a6); hemi.groundColor.set(0x302d2e); hemi.intensity = .63; sun.color.set(0x91c5f1); sun.intensity = 1.5; sun.position.copy(SUN_NIGHT);
-    scene.fog = new THREE.Fog(0x131b2d, 30, 115); renderer.toneMappingExposure = 1.12; bloom.strength = .25; bloom.threshold = 1.15;
+    scene.fog = new THREE.Fog(0x131b2d, 30, 115); renderer.toneMappingExposure = 1.12;
+    if (bloom) { bloom.strength = .25; bloom.threshold = 1.15; }
     u.shTint.value.set(.94, .99, 1.10); u.hiTint.value.set(1.04, 1, .94); u.sat.value = .94; u.con.value = 1.06; u.vig.value = .61; u.lift.value.set(.004, .007, .012);
     RIM.value.setRGB(.22, .28, .55);
   } else {
     // 白天：暖色低角度阳光是主角（明暗对比要清楚），天光偏蓝，暗部带一点冷色，亮部偏暖
     scene.environmentIntensity = .55; hemi.color.set(0xb8d2ff); hemi.groundColor.set(0x7a6b5d); hemi.intensity = .78; sun.color.set(0xffe6c7); sun.intensity = 5.9; sun.position.copy(SUN_DAY);
-    scene.fog = new THREE.Fog(0xa9c7ee, 22, 150); renderer.toneMappingExposure = 1.05; bloom.strength = .16; bloom.threshold = 1.17;
+    scene.fog = new THREE.Fog(0xa9c7ee, 22, 150); renderer.toneMappingExposure = 1.05;
+    if (bloom) { bloom.strength = .16; bloom.threshold = 1.17; }
     shafts.mat.uniforms.uI.value = .069; shafts.dustMat.uniforms.uI.value = .30;
     u.shTint.value.set(.96, 1.0, 1.07); u.hiTint.value.set(1.04, 1.0, .96); u.sat.value = .97; u.con.value = 1.05; u.vig.value = .48; u.lift.value.set(.01, .014, .020);
     RIM.value.setRGB(.35, .3, .22);
@@ -530,7 +571,14 @@ const modeFor = (t, lighting) => {
 };
 setMode(modeFor(Date.now()));
 
-function resize() { Wd = stage.clientWidth; Ht = stage.clientHeight; if (!Wd || !Ht) return; camera.aspect = Wd / Ht; camera.updateProjectionMatrix(); renderer.setSize(Wd, Ht); composer.setSize(Wd, Ht); cityMap?.resize(Wd, Ht); }
+function resize() {
+  Wd = stage.clientWidth; Ht = stage.clientHeight;
+  if (!Wd || !Ht) return;
+  camera.aspect = Wd / Ht; camera.updateProjectionMatrix();
+  const ratio = pixelRatio();
+  if (renderer.getPixelRatio() !== ratio) { renderer.setPixelRatio(ratio); composer?.setPixelRatio(ratio); }
+  renderer.setSize(Wd, Ht); composer?.setSize(Wd, Ht); cityMap?.resize(Wd, Ht);
+}
 addEventListener('resize', resize); new ResizeObserver(resize).observe(stage);
 
 // ---------- 状态：她在哪、在干嘛 ----------
@@ -570,6 +618,9 @@ const atComputer = { p: [DESK_CHAIR.x, DESK_CHAIR.z - .15, 0], yaw: N, pose: 'ty
 const PLACES = {
   computer: atComputer, gal: atComputer, mc: atComputer,
   read: { ...livingSeat, yaw: N, pose: 'read' },
+  company: { ...livingSeat, yaw: N, pose: 'sit' },
+  guest_visit: { ...livingSeat, yaw: N, pose: 'sit' },
+  roommate_chat: { ...livingSeat, yaw: N, pose: 'sit' },
   music: { ...livingSeat, p: [9.82, livingSeat.p[1], 0], access: [9.82, 3.72], yaw: N, pose: 'listen' },
   keptAwake: { ...livingSeat, yaw: N, pose: 'sit' },
   recover: { ...livingSeat, yaw: N, pose: 'sit' },
@@ -774,21 +825,23 @@ function stepWalk(dt) {
 }
 // 被子贴身：把躺着的身体（含头发、裙子）投成一张俯视高度场，像布一样往外“垂”开、再模糊一下，
 // 被子每个顶点抬到高度场上方一点点。这样不管姿势怎么改，被子都盖得住、不会被身体穿出来。
-let sleepFitted = false;
-function fitDuvet() {
-  if (!char.skeleton) return;
+let fittedBed = '';
+function fitDuvet(sleepers) {
   const mesh = room.duvetSleep, g = mesh.geometry, P = g.attributes.position;
   if (!g.userData.orig) g.userData.orig = P.array.slice();
   const O = g.userData.orig, X0 = 0, Z0 = 3.1, C = .025, nx = Math.ceil(2.7 / C), nz = Math.ceil(3 / C), hf = new Float32Array(nx * nz).fill(-1);
-  const v = new THREE.Vector3(); char.root.updateMatrixWorld(true); char.skeleton.update();
-  char.model.traverse((o) => {
-    if (!o.isSkinnedMesh || o.material?.side === THREE.BackSide) return;
-    for (let i = 0, n = o.geometry.attributes.position.count; i < n; i++) {
-      o.getVertexPosition(i, v).applyMatrix4(o.matrixWorld);
-      const cx = Math.floor((v.x - X0) / C), cz = Math.floor((v.z - Z0) / C);
-      if (v.z >= 3.54 && cx >= 0 && cx < nx && cz >= 0 && cz < nz && v.y > hf[cz * nx + cx]) hf[cz * nx + cx] = v.y;
-    }
-  });
+  const v = new THREE.Vector3();
+  for (const sleeper of sleepers) {
+    sleeper.root.updateMatrixWorld(true); sleeper.skeleton.update();
+    sleeper.model.traverse((o) => {
+      if (!o.isSkinnedMesh || o.material?.side === THREE.BackSide) return;
+      for (let i = 0, n = o.geometry.attributes.position.count; i < n; i++) {
+        o.getVertexPosition(i, v).applyMatrix4(o.matrixWorld);
+        const cx = Math.floor((v.x - X0) / C), cz = Math.floor((v.z - Z0) / C);
+        if (v.z >= 3.54 && cx >= 0 && cx < nx && cz >= 0 && cz < nz && v.y > hf[cz * nx + cx]) hf[cz * nx + cx] = v.y;
+      }
+    });
+  }
   // 布料往外垂：每个格子把高度按 d² 衰减地分给周围
   const R = 8, out = new Float32Array(hf.length).fill(-1);
   for (let z = 0; z < nz; z++) for (let x = 0; x < nx; x++) {
@@ -808,6 +861,118 @@ function fitDuvet() {
   P.needsUpdate = true; g.computeVertexNormals(); g.computeBoundingSphere();
 }
 const BED = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(-1, 0, 0));
+const isSleeping = act => act?.id === 'nap' || act?.id === 'sleep';
+const isAtHome = act => act && act.id !== 'hospital' && !act.leisure && (!act.career || act.career.area === 'home');
+const bedSlots = new Map();
+let mainIsInBed = false;
+
+function setBedPose(figure, x) {
+  figure.walking = 0;
+  figure.setPose('sleep', figure.pose !== 'sleep');
+  figure.root.position.set(x, .79, 4.18);
+  figure.root.quaternion.setFromRotationMatrix(BED);
+}
+
+function updateBed() {
+  const sleepers = [...residentFigures.values()].filter(member => member.inBed && member.figure.root.visible).map(member => member.figure);
+  if (mainIsInBed && char.root.visible) sleepers.unshift(char);
+  const key = sleepers.map(figure => `${figure.root.id}/${figure.root.position.x}`).join('|');
+  if (key === fittedBed) return;
+  fittedBed = key;
+  if (sleepers.length) fitDuvet(sleepers);
+  room.setSleep(sleepers.length);
+}
+
+function syncResidentFigures() {
+  const states = S.residents || [];
+  const liveIds = new Set(states.map(state => state.workspaceId));
+  for (const [id, member] of residentFigures) {
+    if (!liveIds.has(id)) { member.figure.dispose(); residentFigures.delete(id); }
+  }
+  const sleeping = S.bedOccupants || [];
+  bedSlots.clear();
+  sleeping.forEach((id, index) => bedSlots.set(id, sleeping.length === 1 ? 1.3 : [.85, 1.75][index]));
+  if (L?.avatar !== 'dfy') return;
+  const used = [];
+  if (isAtHome(S.act)) used.push(placeFor(S.act).p);
+  for (const [index, state] of states.entries()) {
+    let member = residentFigures.get(state.workspaceId);
+    if (!member) {
+      if (!isAtHome(state.act)) continue;
+      const figure = new DFY(scene, characterSettings);
+      figure.root.visible = false;
+      member = { figure, path: [], at: null, key: '', placement: null, inBed: false };
+      residentFigures.set(state.workspaceId, member);
+      member.loading = figure.load().then(() => {
+        if (residentFigures.get(state.workspaceId) !== member) { figure.dispose(); return; }
+        if (LOW) figure.model.traverse(mesh => { mesh.castShadow = false; });
+        figure.t = (index + 1) * 1.43;
+      }).catch(error => { console.warn('住户模型加载失败', error); });
+    }
+    member.state = state;
+    if (!isAtHome(state.act)) { member.at = null; member.key = ''; continue; }
+    let placement = placeFor(state.act);
+    const sleepingElsewhere = isSleeping(state.act) && !bedSlots.has(state.workspaceId);
+    if (sleepingElsewhere || (placement.bedsit && bedSlots.size)) placement = { ...livingSeat, yaw: N, pose: 'lounge', resting: sleepingElsewhere };
+    if (!placement.bed && used.some(p => p[2] === placement.p[2] && Math.hypot(p[0] - placement.p[0], p[1] - placement.p[1]) < .55)) {
+      const alternatives = placement.sofa && placement.p[2] === 0 ? [9.82, 11.54].map(x => ({
+        ...placement, p: [x, livingSeat.p[1], 0], access: [x, 3.72],
+      })) : [];
+      const free = p => !used.some(other => p[2] === other[2] && Math.hypot(p[0] - other[0], p[1] - other[1]) < .55);
+      placement = alternatives.find(item => free(item.p)) || { p: [12.45, 3.65 + used.length * .65, 0], yaw: N, pose: 'stand', resting: sleepingElsewhere };
+    }
+    used.push(placement.p);
+    const key = `${state.act.id}|${state.act.at}|${placement.p.join(',')}`;
+    if (key !== member.key) {
+      const destination = { x: placement.p[0], y: placement.p[1], z: placement.p[2], access: placement.access };
+      member.path = member.at ? planPath(member.at, destination) || [] : [];
+      if (!member.path.length) member.at = { ...destination };
+      member.placement = placement;
+      member.key = key;
+    }
+  }
+}
+
+function stepResidents(dt) {
+  for (const member of residentFigures.values()) {
+    const { figure, placement, state, path: route } = member;
+    member.inBed = false;
+    figure.root.visible = !!figure.model && !!member.at && state.on && !awayScene && !ward.visible && !mapVisit && !cityOpen;
+    if (!figure.root.visible) continue;
+    figure.walking = 0;
+    figure.workRest = false;
+    const at = member.at, next = route[0];
+    if (next) {
+      const dx = next.x - at.x, dz = next.y - at.y, distance = Math.hypot(dx, dz), step = dt * 1.18;
+      if (next.jump || distance <= step) {
+        member.at = { x: next.x, y: next.y, z: next.z };
+        route.shift();
+        if (!route.length) member.at = { x: placement.p[0], y: placement.p[1], z: placement.p[2] };
+      } else {
+        at.x += dx / distance * step; at.y += dz / distance * step;
+        if (next.stair) at.z = stairHeight(at.y);
+      }
+      if (distance > .01) member.yaw = Math.atan2(-dz, dx);
+      figure.walking = 1;
+      figure.walkPhase = (figure.walkPhase || 0) + step / .2;
+      figure.setPose('stand');
+      figure.root.position.set(member.at.x, member.at.z || 0, member.at.y);
+      figure.root.rotation.set(0, member.yaw ?? placement.yaw, 0, 'XYZ');
+    } else if (placement.bed && bedSlots.has(state.workspaceId)) {
+      setBedPose(figure, bedSlots.get(state.workspaceId));
+      member.inBed = true;
+    } else {
+      figure.seatH = placement.seat ?? .45;
+      figure.sofaSeat = !!placement.sofa;
+      figure.workRest = !!placement.resting;
+      figure.mood = placement.mood;
+      figure.setPose(placement.pose);
+      figure.root.position.set(at.x, at.z ?? 0, at.y - (placement.sofa ? figure.sofaDepth ?? 0 : 0));
+      figure.root.rotation.set(0, placement.yaw, 0, 'XYZ');
+    }
+    figure.update(dt);
+  }
+}
 function awayActivity(state) {
   if (state?.act.id === 'work_commute') {
     return { ...state.act.career, area: 'path', pose: 'walk', returning: state.act.label.startsWith('下班回家') };
@@ -817,7 +982,8 @@ function awayActivity(state) {
 }
 
 function syncChar() {
-  if (!S || !char.model) return;
+  mainIsInBed = false;
+  if (!S || !char.model || !char.root.visible) return;
   char.friendLook = 0;
   char.catLook = false;
   char.chatTalking = false;
@@ -826,7 +992,6 @@ function syncChar() {
   if ((S.act.leisure || S.act.career)?.lines?.length) char.chatTalking = true;
   char.sofaSeat = false;
   if (awayScene) {
-    sleepFitted = false;
     const job = awayActivity(S), pl = awayScene.placement(job, char.t, reducedMotion.matches);
     if (job.area === 'path' && reducedMotion.matches) pl.walking = 0;
     char.walking = pl.walking || 0;
@@ -839,14 +1004,14 @@ function syncChar() {
     if (char.sofaSeat && !['nap', 'cinema', 'cafe', 'break', 'library'].includes(job.area)) char.root.position.z -= .07;
     const line = job.lines?.[Math.floor(char.t / 5) % job.lines.length];
     char.chatTalking = !!line && !char.workRest && job.area !== 'cinema';
-    room.setSleep(false); room.setCooking(false);
+    room.setCooking(false);
     return;
   }
   if (careScene && !ward.visible) {
     const { beat, script } = careScene;
     char.mood = beat.mood ?? null;
     char.seatH = .53;
-    room.setSleep(false); room.setCooking(false);
+    room.setCooking(false);
     if (script.shot) {
       char.walking = 0;
       char.setPose(beat.pose);
@@ -870,7 +1035,7 @@ function syncChar() {
     char.seatH = .55;
     char.setPose('perch', char.pose !== 'perch');
     char.place(wardPosition, -Math.PI / 2);
-    room.setSleep(false); room.setCooking(false);
+    room.setCooking(false);
     return;
   }
   const id = S.act.id, here = !path.length && !walkDestination && activityReached;
@@ -890,15 +1055,8 @@ function syncChar() {
     char.root.position.set(pos.x, pos.z || 0, pos.y); char.root.rotation.set(0, yaw, 0, 'XYZ');
   }
   else if (pl.bed) {
-    char.walking = 0;
-    char.root.position.set(pl.p[0], .79, 4.18); char.root.quaternion.setFromRotationMatrix(BED);
-    if (!sleepFitted) {
-      char.setPose('sleep', true);
-      char.root.updateMatrixWorld(true);
-      char.update(0);
-      fitDuvet();
-      sleepFitted = true;
-    }
+    setBedPose(char, bedSlots.get(S.workspaceId) ?? pl.p[0]);
+    mainIsInBed = true;
   } else {
     char.walking = 0; char.seatH = pl.seat ?? 0.45;
     char.sofaSeat = pl.sofa === true;
@@ -930,8 +1088,7 @@ function syncChar() {
     let d = facing - yaw; d = Math.atan2(Math.sin(d), Math.cos(d)); yaw += d * 0.15;
     char.root.position.set(pl.p[0], pl.p[2] || 0, pl.p[1] - (char.sofaSeat ? char.sofaDepth ?? 0 : 0)); char.root.rotation.set(0, yaw, 0, 'XYZ');
   }
-  if (!pl?.bed) sleepFitted = false;
-  room.setSleep(!!pl?.bed); room.setCooking(id === 'cook' && here);
+  room.setCooking(id === 'cook' && here);
 }
 
 // ---------- 猫：按插件给的 cat.act 去对应的地方、摆对应的姿势 ----------
@@ -1015,6 +1172,151 @@ function stepCat(dt) {
 // ---------- 面板 ----------
 const fmt = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const selectedResident = () => S?.residents?.find(member => member.workspaceId === selectedWorkspace);
+function selectResident(id, cameraFollow = false) {
+  if (id === selectedWorkspace) {
+    if (cameraFollow) setFollow(true);
+    return;
+  }
+  selectedWorkspace = id;
+  $('careFeedback').textContent = '';
+  if (pickingWalk) setWalkMode(false);
+  if (cityOpen) setCityOpen(false);
+  if (mapVisit) leaveMapPlace(false);
+  if (selectedResident() && !isAtHome(S.act)) changeView(fitLiving);
+  setFollow(cameraFollow && (!id || isAtHome(selectedResident()?.act)));
+  renderPanel();
+  void poll();
+}
+
+function projectMarkup(project) {
+  if (!project) return '<p class="small">她还没给自己定小计划。</p>';
+  const status = { active: '慢慢做', paused: '暂时搁着', completed: '做完了', dropped: '已经放下' };
+  return `<strong>${esc(project.label)}</strong> <span class="chip">${esc(status[project.status])}</span>`
+    + (project.reason ? `<div class="small">${esc(project.reason)}</div>` : '')
+    + (project.progress ? `<div>${esc(project.progress)}</div>` : '')
+    + (project.next && project.status === 'active' ? `<div class="small">${esc(project.next)}</div>` : '');
+}
+
+function connectionMarkup(state) {
+  const { guest, preference, bookmark, lastGift, roommateMoment, bookmarkReply } = state.roomSocial || {};
+  const notice = { knocking: '阿棠在门外敲门', hosting: '阿棠在客厅做客', note: '门边贴着阿棠留下的纸条' }[guest?.status];
+  const details = [];
+  if (notice) details.push(notice);
+  if (preference) details.push(preference.label);
+  if (bookmark) details.push(bookmark.title ? `读${bookmark.title}时用上了${bookmark.from}送的书签` : `收着${bookmark.from}送的书签`);
+  if (lastGift) details.push(lastGift);
+  if (roommateMoment && S.now - roommateMoment.at < 24 * 3600000) details.push(roommateMoment.label);
+  if (bookmarkReply?.kind && !bookmarkReply.sentAt) details.push(`给${bookmarkReply.to}留了张书签，等见面时送过去`);
+  const markup = details.map(detail => `<li>${esc(detail)}</li>`);
+  const date = (at) => new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+  for (const entry of (state.roomAgreements || []).filter(item => ['confirmed', 'queued', 'needs_reschedule'].includes(item.status))) {
+    const label = `${entry.label} · ${entry.status === 'needs_reschedule' ? '待改期' : date(entry.at)}${entry.proposedAt ? ` · 想改到 ${date(entry.proposedAt)}` : ''}`;
+    const attrs = `data-id="${esc(entry.id)}" data-workspace="${esc(state.workspaceId || '')}"`;
+    const controls = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
+      ? ` <button type="button" data-agreement="suggest" ${attrs}>提议改期</button> <button type="button" data-agreement="cancel" ${attrs}>取消约定</button>` : '';
+    markup.push(`<li>${esc(label)}${controls}</li>`);
+  }
+  return { notice, markup: markup.join('') };
+}
+
+let residentOptions = '', needLayout = '';
+function renderResidentPanel() {
+  const guest = selectedResident(), active = guest || S, options = S.residents || [];
+  $('personalProject').innerHTML = projectMarkup(active.personalProject);
+  const notebook = $('roomNotebook');
+  if (notebook.dataset.workspaceId !== active.workspaceId) notebook.dataset.workspaceId = active.workspaceId;
+  if (notebook.dataset.residentName !== active.displayName) notebook.dataset.residentName = active.displayName;
+  $('roomAfternoon').hidden = !active.freeAfternoon;
+  $('roomAfternoon').textContent = active.freeAfternoon?.label || '';
+  $('householdHabits').hidden = !S.householdHabits?.length;
+  $('householdHabits').innerHTML = (S.householdHabits || []).map(label => `<li>${esc(label)}</li>`).join('');
+  roomItems.sync([...(active.roomObjects || []), ...(S.roomSupper ? [S.roomSupper] : [])]);
+  renderNeighborhood(active.neighborhood, guest ? null : S.leisure?.agenda);
+  const { notice, markup: connections } = connectionMarkup(active);
+  $('roomConnections').hidden = !connections;
+  $('connectionDetails').innerHTML = connections;
+  $('doorNotice').hidden = !notice || cityOpen || !!awayScene;
+  $('doorNotice').textContent = notice || '';
+  const selector = $('residentSelect');
+  const optionMarkup = [S, ...options].map((state, i) => `<option value="${i ? esc(state.workspaceId) : ''}">${esc(state.displayName)}</option>`).join('');
+  if (residentOptions !== optionMarkup) { selector.innerHTML = optionMarkup; residentOptions = optionMarkup; }
+  selector.value = guest?.workspaceId || '';
+  $('residents').hidden = !options.length;
+  const bedFull = guest && isSleeping(guest.act) && !bedSlots.has(guest.workspaceId);
+  $('residentActivity').textContent = bedFull ? '床位已满，在客厅休息' : `${active.act.room} · ${active.act.label}`;
+  $('sleepTogether').hidden = !guest;
+  $('sleepTogether').disabled = !S.on || !guest?.on || !!$('sleepTogether').dataset.busy;
+  $('mainThought').hidden = $('mainHistory').hidden = !!guest;
+  if (guest) {
+    $('lbl').textContent = bedFull ? '在客厅休息' : active.act.label;
+    $('sub').textContent = `${guest.displayName} · ${bedFull ? '客厅' : active.act.room}`;
+    $('emo').textContent = active.act.emoji;
+    $('feel').textContent = active.feel?.join('、') || '状态不错';
+    $('foot').textContent = '';
+    $('neighbors').hidden = true;
+    for (const id of ['walkBtn', 'swimBtn', 'cityBtn']) $(id).disabled = true;
+    $('focusBtn').disabled = !isAtHome(active.act);
+  } else {
+    $('cityBtn').disabled = $('focusBtn').disabled = false;
+  }
+  const defs = S.needDefs || [];
+  const markup = defs.map(need => `<div class="need" data-need="${esc(need.id)}"><span>${esc(need.name)}</span><span class="bar" role="progressbar" aria-label="${esc(need.name)}" aria-valuemin="0" aria-valuemax="100"><i></i></span><span class="num"></span><span class="small">${esc(need.effect)}</span>${need.action ? `<button type="button" data-care="${esc(need.action)}">${esc(need.button)}</button>` : ''}</div>`).join('');
+  if (markup !== needLayout) { $('needs').innerHTML = markup; needLayout = markup; }
+  for (const row of $('needs').children) {
+    const value = Math.round(active.needs[row.dataset.need] ?? 0);
+    const bar = row.querySelector('.bar'), fill = bar.firstElementChild, button = row.querySelector('button');
+    const effect = row.querySelector('.small'), definition = defs.find(need => need.id === row.dataset.need);
+    bar.setAttribute('aria-valuenow', value);
+    fill.style.width = `${value}%`;
+    fill.className = value < 25 ? 'low' : value < 45 ? 'mid' : '';
+    row.querySelector('.num').textContent = value;
+    effect.textContent = `${definition.effect || ''}${value < 100 && active.recovering?.includes(definition.id) ? ' 正在恢复。' : ''}`;
+    if (button) button.disabled = !active.on || WARD_PREVIEW || !!button.dataset.busy;
+  }
+}
+
+async function requestCare(button, action) {
+  if (!S || button.disabled) return;
+  const workspaceId = selectedResident()?.workspaceId || S.workspaceId;
+  button.dataset.busy = '1'; button.disabled = true;
+  $('careFeedback').textContent = '正在安排……';
+  try {
+    const response = await fetch('/api/care', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ workspaceId, action }),
+    });
+    const result = await response.json();
+    $('careFeedback').textContent = result.message;
+    if (response.ok) await poll();
+  } catch { $('careFeedback').textContent = '暂时连不上小屋，请稍后再试。'; }
+  finally { delete button.dataset.busy; renderResidentPanel(); }
+}
+$('residentSelect').addEventListener('change', event => selectResident(event.target.value, true));
+$('needs').addEventListener('click', event => {
+  const button = event.target.closest('[data-care]');
+  if (button) void requestCare(button, button.dataset.care);
+});
+$('sleepTogether').addEventListener('click', event => void requestCare(event.currentTarget, 'sleepTogether'));
+
+function renderNeighborhood(neighborhood, agenda) {
+  if (!$('neighbors')) return;
+  const contacts = neighborhood?.contacts || [], cake = neighborhood?.bakeryStory;
+  $('neighbors').hidden = !neighborhood && !agenda;
+  $('neighborNotes').innerHTML = (agenda ? `<li><strong>今天的外出安排</strong><div class="small">${esc(agenda.text)}</div></li>` : '')
+    + contacts.map(person => `<li><strong>${esc(person.name)}</strong> <span class="chip">${esc(person.relationship)}</span><div class="small">${esc(person.place)} · 见过 ${person.visits} 次 · 上次聊${esc(person.topic)}</div></li>`).join('')
+    + (neighborhood?.garden ? `<li>🌼 ${esc(neighborhood.garden)}</li>` : '')
+    + (neighborhood?.book ? `<li>📚 ${esc(neighborhood.book)}</li>` : '')
+    + (neighborhood && !contacts.length ? '<li class="small">附近有面包店、社区花园和图书室。去过以后，认识的人和做过的事会记在这里。</li>' : '');
+  $('bakeryStory').hidden = !cake;
+  if (cake) {
+    $('bakeryStoryTitle').textContent = cake.title;
+    $('bakeryStoryEntries').innerHTML = cake.entries.map(entry => {
+      const date = new Date(entry.at).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric', timeZone: 'Asia/Shanghai' });
+      return `<li><time class="t">${esc(date)}</time><strong>${esc(entry.title)}</strong><div class="small">${esc(entry.summary)}</div></li>`;
+    }).join('');
+  }
+}
+
 function renderPanel() {
   const a = S.act, mins = Math.round((S.now - a.since) / 60000), th = S.thoughts[0];
   if (cityOpen) cityMap.sync(S, modeFor(S.now, S.lighting));
@@ -1043,33 +1345,23 @@ function renderPanel() {
   $('feel').innerHTML = (S.feel.length || WARD_PREVIEW ? S.feel : ['状态不错']).map((f) => `<span class="chip">${esc(f)}</span>`).join('') + (S.whim ? `<span class="chip">惦记着：${esc(S.whim.label)}</span>` : '')
     + (S.sleepStatus ? `<span class="chip">${esc(S.sleepStatus)}</span>` : '')
     + (S.cat ? `<span class="chip">🐈 ${esc(S.cat.name)}${esc(S.cat.act?.label || '')}${S.cat.feel?.length ? '（' + esc(S.cat.feel.join('、')) + '）' : ''}</span>` : '')
-    + (S.feibi ? `<span class="chip">${esc(FEIBI_NAME)}${friendPlay?.started ? '在跟大肥鱼聊天' : friendPlay ? '正往大肥鱼那边走' : esc(S.feibi.label)}</span>` : '');
+    + (S.feibi ? `<span class="chip">${esc(FEIBI_NAME)}${friendPlay?.started ? '正在和室友聊天' : friendPlay ? '正往室友那边走' : esc(S.feibi.label)}</span>` : '');
   $('latest').innerHTML = th ? `<div class="thought">${esc(th.text)}</div><div class="meta"><span class="chip">${fmt(th.at)}</span>${th.mood ? `<span class="chip">${esc(th.mood)}</span>` : ''}${th.dream ? '<span class="chip">梦里</span>' : ''}${th.want ? `<span class="chip">想去：${esc(th.want)}</span>` : ''}${th.tell ? `<span class="chip tell">想跟主人说：${esc(th.tell)}${th.reach ? `（${esc(th.reach)}）` : ''}</span>` : ''}</div>` : '<div class="small">还没想过事情。</div>';
   $('err').textContent = S.lastErr ? '想事情出错：' + S.lastErr : '';
   const btn = $('thinkBtn'); if (!btn.dataset.busy) btn.disabled = !!S.thinking;
-  $('needs').innerHTML = S.needDefs.map((n) => { const v = Math.round(S.needs[n.id]), cls = v < 25 ? 'low' : v < 45 ? 'mid' : ''; return `<span>${esc(n.name)}</span><span class="bar"><i class="${cls}" style="width:${v}%"></i></span><span class="num">${v}</span>`; }).join('');
   $('thoughts').innerHTML = S.thoughts.slice(0, 20).map((t) => `<li><span class="t">${fmt(t.at)}</span>${t.dream ? '💭 ' : ''}${esc(t.text)}${t.mood ? ` <span class="chip">${esc(t.mood)}</span>` : ''}${t.tell ? `<div class="small">想跟主人说：「${esc(t.tell)}」${t.reach ? ' · ' + esc(t.reach) : ''}</div>` : ''}</li>`).join('') || '<li class="small">还没有</li>';
   $('log').innerHTML = S.log.map((l) => `<li><span class="t">${fmt(l.at)}</span>${esc(l.label)}${l.by === 'self' ? ' <span class="chip">她自己决定的</span>' : ''}</li>`).join('') || '<li class="small">今天还没开始</li>';
-  if ($('neighbors')) {
-    const neighborhood = S.neighborhood;
-    const contacts = neighborhood?.contacts || [];
-    const agenda = S.leisure?.agenda;
-    $('neighbors').hidden = !neighborhood && !agenda;
-    $('neighborNotes').innerHTML = (agenda ? `<li><strong>今天的外出安排</strong><div class="small">${esc(agenda.text)}</div></li>` : '')
-      + contacts.map(person => `<li><strong>${esc(person.name)}</strong> <span class="chip">${esc(person.relationship)}</span><div class="small">${esc(person.place)} · 见过 ${person.visits} 次 · 上次聊${esc(person.topic)}</div></li>`).join('')
-      + (neighborhood?.garden ? `<li>🌼 ${esc(neighborhood.garden)}</li>` : '')
-      + (neighborhood?.book ? `<li>📚 ${esc(neighborhood.book)}</li>` : '')
-      + (neighborhood && !contacts.length ? '<li class="small">附近有面包店、社区花园和图书室。去过以后，认识的人和做过的事会记在这里。</li>' : '');
-  }
+  $('todayActivity').innerHTML = (S.todayActivity || []).map(event => `<li><time class="t">${fmt(event.at)}</time><span class="chip">${esc(event.category)}</span> ${S.residents?.length ? `<strong>${esc(event.resident)}</strong> ` : ''}${esc(event.label)}${event.reason ? `<div class="small">${esc(event.reason)}</div>` : ''}</li>`).join('') || '<li class="small">今天还没有生活记录。</li>';
   $('foot').textContent = (S.lanUrls && S.lanUrls.length ? `手机（同一个 Wi-Fi）打开：${S.lanUrls.join(' 或 ')} · ` : '') + `作息：${S.schedule.bedtime} 睡 · ${S.schedule.wakeup} 起 · 今天想了 ${S.day.thoughts || 0} 次 · 主动找主人 ${S.day.proactive || 0}/${S.schedule.proactivePerDay} · 下次想事约 ${S.nextThinkIn} 分钟后`;
   const b = $('bubble'); const showTh = th && !S.healthStory && (!SHARE || S.shareThought);
   const story = (a.leisure || a.career)?.lines, storyLine = story?.[Math.floor(char.t / 5) % story.length];
   b.querySelector('.tx').textContent = storyLine || (careScene && !ward.visible ? careScene.beat.line : walkDestination || swimming || poolMotion ? $('lbl').textContent : showTh ? (th.text.length > 54 ? th.text.slice(0, 54) + '…' : th.text) : label);
   if ($('ttime')) $('ttime').textContent = fmt(S.now); b.querySelector('.tg').textContent = $('emo').textContent;
+  renderResidentPanel();
 }
 const head = new THREE.Vector3();
 function placeBubble() {
-  const b = $('bubble'); if (!S || !char.model) { b.style.display = 'none'; return; }
+  const b = $('bubble'); if (!S || !char.model || !char.root.visible || selectedResident()) { b.style.display = 'none'; return; }
   if (friendPlay?.started) {
     const turn = friendPlay.turn;
     if (turn?.speaker !== 'whale') { b.style.display = 'none'; return; }
@@ -1091,17 +1383,17 @@ const careSofaPosition = new THREE.Vector3(10.68, 0, 4.26);
 const careActivity = (id) => id === 'hospital' || id === 'recover';
 const CARE_SCRIPTS = {
   fall: { fadeAt: 5, beats: [
-    { at: 0, label: '在客厅等人来帮忙', line: '本鱼有点不舒服……先坐一会儿。' },
+    { at: 0, label: '在客厅等人来帮忙', line: '我有点不舒服……先坐一会儿。' },
   ] },
   'self-harm': { fadeAt: 8, shot: [[10.68, .73, 4.3], 170, 20, 2.58, 46], beats: [
-    { at: 0, pose: 'foldedIn', label: '低头缩在沙发上', line: '本鱼现在……有点不知道该怎么说。' },
-    { at: 2.6, pose: 'lookingAway', label: '把视线移开', line: '可以先别问吗？本鱼想缓一下。' },
-    { at: 5.2, pose: 'askingForHelp', label: '抬头开口求助', line: '那个……能陪本鱼一会儿吗？' },
+    { at: 0, pose: 'foldedIn', label: '低头缩在沙发上', line: '我现在……有点不知道该怎么说。' },
+    { at: 2.6, pose: 'lookingAway', label: '把视线移开', line: '可以先别问吗？我想缓一下。' },
+    { at: 5.2, pose: 'askingForHelp', label: '抬头开口求助', line: '那个……能陪我一会儿吗？' },
   ] },
   od: { fadeAt: 8, shot: [[10.65, .73, 4.25], 149, 19, 2.70, 45], beats: [
-    { at: 0, pose: 'tiredSmile', mood: 'smile', label: '勉强笑了一下', line: '本鱼没事……等一下就好。' },
+    { at: 0, pose: 'tiredSmile', mood: 'smile', label: '勉强笑了一下', line: '我没事……等一下就好。' },
     { at: 2.4, pose: 'shaky', label: '笑容落了下来', line: '等一下……头晕得厉害。' },
-    { at: 4.9, pose: 'askingForHelp', label: '开口请人帮忙', line: '本鱼现在不太好。能帮本鱼叫人吗？' },
+    { at: 4.9, pose: 'askingForHelp', label: '开口请人帮忙', line: '我现在不太好。能帮我叫人吗？' },
   ] },
 };
 let careScene = null;
@@ -1154,7 +1446,9 @@ function previewWard() {
   $('thinkBtn').disabled = true;
   $('hud').classList.remove('off');
 }
+let pollSerial = 0;
 async function poll() {
+  const serial = ++pollSerial;
   let s;
   try {
     const response = await fetch('/api/state', { cache: 'no-store' });
@@ -1162,14 +1456,19 @@ async function poll() {
     s = await response.json();
     if (!s?.act?.id) throw new Error('状态数据缺少当前活动');
   } catch (error) {
+    if (serial !== pollSerial) return;
     console.warn('小屋状态连接失败', error);
     $('lbl').textContent = '暂时连不上小屋，正在重连';
     $('hud').classList.add('off');
     return;
   }
+  if (serial !== pollSerial) return;
   try {
     const first = !S, wasSwimming = S?.act.id === 'swim', wasInWard = ward.visible, wasAway = awayScene, previousArea = awayActivity(S)?.area;
+    const wasShowingHome = !char.root.visible;
     S = s;
+    if (!selectedResident()) selectedWorkspace = '';
+    syncResidentFigures();
     showCharacter();
     if (S.feibi && !feibiLoading) feibiLoading = feibi.load().then(addFeibiCredit).catch((e) => console.warn('菲比啾比加载失败', e));
     if (feibiCredit) feibiCredit.hidden = !S.feibi;
@@ -1178,9 +1477,20 @@ async function poll() {
     const atOffice = S.act.career && outing?.area !== 'home' && outing?.area !== 'path';
     const outingArea = S.act.leisure || S.act.id === 'work_commute' ? outing?.area : null;
     const atWardVisit = outingArea === 'hospital';
-    office.root.visible = !!atOffice || outingArea === 'office';
-    excursion.root.visible = !!outingArea && !office.root.visible && !atWardVisit;
-    awayScene = atWardVisit ? wardVisit : office.root.visible ? office : excursion.root.visible ? excursion : null;
+    const showingHome = !!selectedResident() && !isAtHome(S.act);
+    char.root.visible = !showingHome;
+    office.root.visible = !showingHome && (!!atOffice || outingArea === 'office');
+    excursion.root.visible = !showingHome && !!outingArea && !office.root.visible && !atWardVisit;
+    awayScene = showingHome ? null : atWardVisit ? wardVisit : office.root.visible ? office : excursion.root.visible ? excursion : null;
+    if (showingHome) {
+      ward.visible = false;
+      careScene = null;
+      careFade.style.opacity = '0';
+      room.setCooking(false);
+      if (!wasShowingHome) { const following = follow; changeView(fitLiving); setFollow(following); }
+      setMode(modeFor(S.now, S.lighting)); renderPanel(); $('hud').classList.remove('off');
+      return;
+    }
     if (excursion.root.visible) excursion.show(outing);
     if (awayScene) {
       ward.visible = atWardVisit;
@@ -1202,7 +1512,7 @@ async function poll() {
     const key = `${S.act.id}|${S.act.at}|${S.act.since}`;
     if (admitted) {
       if (ward.visible && !wasInWard) { freezeMovementForCare(); changeView(fitWard); }
-    } else if (first || wasInWard || wasAway) {
+    } else if (first || wasInWard || wasAway || wasShowingHome) {
       if (S.act.id === 'swim') {
         swimming = true; poolMotion = 'swim'; activityReached = false;
         pos = { ...waterEntry, z: 0 }; yaw = E;
@@ -1288,7 +1598,7 @@ function renderMapVisit() {
   const showOffice = kind === 'office', showWard = kind === 'hospital', showHome = kind === 'home';
   const showOuting = !showHome && !showWard && !showOffice;
   const isLive = showHome ? !awayScene && !ward.visible : showWard ? ward.visible : showOffice ? awayScene === office : liveOuting?.area === kind;
-  if (isLive) { composer.render(); return; }
+  if (isLive) { renderRoom(); return; }
 
   // Preview the existing set while leaving live placement, activity, and polling intact.
   const objects = [office.root, ward, excursion.root, char.root, cat.root, feibi.root, walkMarker];
@@ -1300,7 +1610,7 @@ function renderMapVisit() {
   if (!showHome) { cat.root.visible = false; feibi.root.visible = false; }
   walkMarker.visible = false;
   if (showOuting) excursion.show({ area: kind, gardenStage: S?.neighborhood?.gardenStage });
-  try { composer.render(); }
+  try { renderRoom(); }
   finally {
     objects.forEach((object, index) => { object.visible = visibility[index]; });
     if (showOuting && liveOuting) excursion.show(liveOuting);
@@ -1342,7 +1652,13 @@ $('resumeBtn').addEventListener('click', () => {
   setWalkMode(false);
   renderPanel();
 });
-$('qbtn').textContent = LOW ? '画质：省电' : '画质：高'; $('qbtn').addEventListener('click', () => { try { localStorage.setItem('room3d-q', LOW ? 'high' : 'low'); } catch {} const u = new URL(location.href); u.searchParams.delete('q'); location.href = u; });
+$('qbtn').value = quality;
+$('qbtn').addEventListener('change', event => {
+  const next = event.currentTarget.value, url = new URL(location.href);
+  try { localStorage.setItem('room3d-q', next); url.searchParams.delete('q'); }
+  catch { url.searchParams.set('q', next); }
+  location.href = url;
+});
 const SHARE = !WARD_PREVIEW && Q.has('share'); if (SHARE) document.body.classList.add('share', 'panel-off');
 if (mobile || innerWidth < 900) document.body.classList.add('panel-off');
 
@@ -1380,17 +1696,33 @@ async function uploadShot() {
 }
 
 // ---------- 循环 ----------
-const clock = new THREE.Clock(); let nf = 0, running = true, rafId = 0;
-document.addEventListener('visibilitychange', () => { if (STILL) return; running = !document.hidden; if (running) { clock.getDelta(); cancelAnimationFrame(rafId); frame(); } });
-function frame() {
+const clock = new THREE.Clock(); let nf = 0, running = STILL || !document.hidden, rafId = 0, nextRender = null;
+document.addEventListener('visibilitychange', () => {
+  if (STILL) return;
+  running = !document.hidden;
+  cancelAnimationFrame(rafId);
   if (!running) return;
+  clock.getDelta();
+  nextRender = null;
+  if (window.__ready && !WARD_PREVIEW) void poll();
+  frame();
+});
+function frame(now = performance.now()) {
+  if (!running) return;
+  if (LOW && !STILL) {
+    if (nextRender !== null && now + .25 < nextRender) { rafId = requestAnimationFrame(frame); return; }
+    const interval = 1000 / (ECO ? 20 : 30);
+    nextRender = Math.max(now - interval + .25, nextRender ?? now) + interval;
+  }
   const dt = Math.min(clock.getDelta(), .05), t = clock.elapsedTime;
   if (STILL && window.__ready && !window.__warm) { window.__warm = 1; if (!swimming) path = []; for (let i = 0; i < 90; i++) { stepWalk(1 / 30); syncChar(); char.update(1 / 30); stepFollow(1 / 30); controls.update(); } }
-  animateCareScene(dt); stepWalk(dt); updateFriendPlay(dt); syncChar(); stepCat(dt); K.tick(dt, t); char.update(dt); stepFollow(dt); controls.update(); final.uniforms.time.value = t; shafts.tick(t);
+  animateCareScene(dt); stepWalk(dt); updateFriendPlay(dt); syncChar(); stepCat(dt); K.tick(dt, t); char.update(dt);
+  stepResidents(dt); updateBed(); stepFollow(dt); controls.update(); final.uniforms.time.value = t; shafts.tick(t);
   updateFeibi(dt);
+  roomItems.showAtHome(!cityOpen && (mapVisit ? mapVisit.kind === 'home' : !awayScene && !ward.visible && !careScene));
   if (cityOpen) cityMap.draw(t, char.model ? char.root : null);
   else if (mapVisit) renderMapVisit();
-  else { composer.render(); placeBubble(); }
+  else { renderRoom(); placeBubble(); }
   if (STILL) { if (window.__ready && ++nf >= 3) { window.__done = true; if (SHARE) { ping('upload'); uploadShot(); } return; } setTimeout(frame, 30); return; }
   rafId = requestAnimationFrame(frame);
 }
@@ -1402,7 +1734,11 @@ function frame() {
     showCharacter();
   } catch (e) { console.warn('模型没加载到', e); if (PING) throw new Error('角色模型加载失败：' + (e?.message || e)); }
   if (WARD_PREVIEW) previewWard();
-  else { await poll(); if (STILL) await feibiLoading; setInterval(poll, 5000); }
+  else {
+    await poll();
+    if (STILL) await Promise.all([feibiLoading, ...Array.from(residentFigures.values(), member => member.loading)]);
+    else setInterval(() => { if (!document.hidden) void poll(); }, 5000);
+  }
   $('loading').remove(); window.__ready = true; resize(); ping('render');
   if (Q.has('follow')) setFollow(true); // ?follow=1：一打开就看着她
   if (Q.has('navdbg')) window.__nav = { nav, solid, planPath, PLACES, spotOf, scene, THREE, get char() { return char; }, feibi, room, startFriendPlay, updateFriendPlay, syncChar, getFriendPlay: () => friendPlay, camera, getPath: () => path, getPos: () => pos, L, controls, camTick: (dt) => { stepFollow(dt); controls.update(); }, cat, catNav, catSolid, C, planCat, catTarget, stepCat, surfaceY, CAT_AT, stairLandings, step: (dt) => { stepWalk(dt); syncChar(); char.update(dt); }, setPath: (p, from) => { path = p; activityReached = false; if (from) pos = { ...from }; } };

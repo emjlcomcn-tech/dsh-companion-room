@@ -13,12 +13,13 @@
     :focus-visible{outline:2px solid #a5d6cf;outline-offset:3px}.times{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.toggle{display:flex;align-items:baseline;gap:9px}.toggle input{margin:0;accent-color:#8bc4b9}
     .actions{display:flex;gap:14px;align-items:center;flex-wrap:wrap}button{border:1px solid #a3d8cf;border-radius:9px;padding:9px 17px;background:#a3d8cf;color:#102922;font-weight:650;cursor:pointer}button:disabled{opacity:.48;cursor:default}
     a{color:#c8dfeb}#feedback{margin:0;color:#ffcbad}small{color:#b7c6d5}
+    fieldset{margin:0;padding:12px;display:grid;gap:12px;border:1px solid #607285;border-radius:8px}fieldset[hidden],div[hidden]{display:none}.resident-details{display:grid;gap:8px}
   </style>
 </head>
 <body>
   <main>
     <h1>小屋设置</h1>
-    <p>选一个已有的 DSH 工作区，让那里的角色使用这间小屋。</p>
+    <p>选一个已有的 DSH 工作区作为主住户，也可以让其他工作区的角色一起住。</p>
     <form id="settings">
       <label>DSH 工作区<select id="workspace" required></select></label>
       <label>小屋里显示的称呼<input id="displayName" required maxlength="30" autocomplete="off"></label>
@@ -28,6 +29,21 @@
       </div>
       <label>风格<select id="theme"><option value="cozy">暖色小屋</option><option value="cyber">赛博夜城</option></select></label>
       <label>光照<select id="lighting"><option value="auto">随时间自动</option><option value="day">固定白天</option><option value="night">固定夜景</option></select></label>
+      <label>这台设备的 3D 画质<select id="quality"><option value="low">省电 · 最高 30 帧</option><option value="eco">轻量 · 最高 20 帧</option><option value="high">高画质</option></select></label>
+      <div id="residents"></div>
+      <template id="resident-row">
+        <fieldset><legend></legend>
+          <label>DSH 工作区<select name="residentWorkspace"></select></label>
+          <div class="resident-details" hidden>
+            <label>称呼<input name="residentName" maxlength="30" autocomplete="off" placeholder="默认使用工作区名称"></label>
+            <div class="times">
+              <label>睡觉时间<input type="time" name="residentBedtime"></label>
+              <label>起床时间<input type="time" name="residentWakeup"></label>
+            </div>
+            <small>时间留空时，使用主住户的时间。</small>
+          </div>
+        </fieldset>
+      </template>
       <label class="toggle"><input type="checkbox" id="cat">启用小猫</label>
       <label>小猫的名字<input id="catName" maxlength="20" autocomplete="off" placeholder="小猫"></label>
       <label class="toggle"><input type="checkbox" id="qqEnabled">使用该工作区已绑定的 QQ 私聊</label>
@@ -35,13 +51,38 @@
       <label class="toggle"><input type="checkbox" id="thoughts">用 DSH 的模型生成小屋心声</label>
       <small id="avatar"></small>
       <p id="feedback" role="status" hidden></p>
-      <div class="actions"><button id="save" disabled>保存并进入小屋</button><a href="/?demo=1">先看看小屋</a></div>
+      <div class="actions"><button id="save" disabled>保存并进入小屋</button><a href="/?demo=1">先看看小屋</a><a href="/classic">打开经典小屋</a></div>
     </form>
   </main>
   <script type="module">
     const field = id => document.getElementById(id)
     const feedback = message => { field('feedback').textContent = message; field('feedback').hidden = !message }
     const form = field('settings'), save = field('save')
+    const residentRows = []
+    function addResidentRow(workspaces, entry, index) {
+      const row = field('resident-row').content.firstElementChild.cloneNode(true)
+      row.querySelector('legend').textContent = `额外住户 ${index + 1}`
+      const select = row.querySelector('select')
+      select.add(new Option('不添加', ''))
+      for (const { id, title } of workspaces) select.add(new Option(title || id, id))
+      select.value = entry?.workspaceId ?? ''
+      row.querySelector('[name=residentName]').value = entry?.displayName ?? ''
+      row.querySelector('[name=residentBedtime]').value = entry?.bedtime ?? ''
+      row.querySelector('[name=residentWakeup]').value = entry?.wakeup ?? ''
+      const showDetails = () => { row.querySelector('.resident-details').hidden = !select.value }
+      select.addEventListener('change', showDetails)
+      showDetails()
+      field('residents').append(row)
+      residentRows.push(row)
+    }
+    let suggestedName = ''
+    function suggestDisplayName() {
+      const workspace = field('workspace'), name = field('displayName')
+      if (name.value && name.value !== suggestedName) return
+      suggestedName = workspace.value ? workspace.selectedOptions[0].textContent.trim().slice(0, name.maxLength) : ''
+      name.value = suggestedName
+    }
+    field('workspace').addEventListener('change', suggestDisplayName)
     async function load() {
       const res = await fetch('/api/setup')
       if (!res.ok) throw Error('无法读取设置。请在运行 DSH 的电脑打开这个页面。')
@@ -49,13 +90,20 @@
       field('workspace').add(new Option('选择工作区', ''))
       for (const { id, title } of config.workspaces) field('workspace').add(new Option(title || id, id))
       field('workspace').value = config.workspaceId || ''
-      for (const key of ['displayName','bedtime','wakeup','theme','lighting','catName']) field(key).value = config[key]
+      try {
+        const savedQuality = localStorage.getItem('room3d-q')
+        if (['high', 'low', 'eco'].includes(savedQuality)) field('quality').value = savedQuality
+      } catch {}
+      for (let i = 0; i < Math.min(2, config.workspaces.length - 1); i++) addResidentRow(config.workspaces, config.residents?.[i], i)
+      for (const key of ['bedtime','wakeup','theme','lighting','catName']) field(key).value = config[key]
+      field('displayName').value = config.workspaceId ? config.displayName : ''
+      suggestDisplayName()
       field('cat').checked = config.cat
       field('qqEnabled').checked = config.qqEnabled && config.qqDetected
       field('qqEnabled').disabled = !config.qqDetected
       field('thoughts').checked = config.thoughts
       field('followDailyPlan').checked = config.followDailyPlan === true
-      field('avatar').textContent = config.avatar === 'dfy' ? '已找到大肥鱼模型。' : '已支持大肥鱼。模型文件可按说明添加。'
+      field('avatar').textContent = config.avatar === 'dfy' ? '已加载兼容模型。默认模型为大肥鱼，各住户使用自己的称呼和工作区设定。' : '可按说明添加兼容的模型文件。'
       save.disabled = config.workspaces.length === 0
       if (save.disabled) feedback('先在 DSH 中打开或创建一个工作区，然后刷新这里。')
     }
@@ -66,6 +114,12 @@
       try {
         const data = Object.fromEntries(['displayName','bedtime','wakeup','theme','lighting','catName'].map(key => [key, field(key).value]))
         data.workspaceId = field('workspace').value
+        data.residents = residentRows.map(row => ({
+          workspaceId: row.querySelector('select').value,
+          displayName: row.querySelector('[name=residentName]').value,
+          bedtime: row.querySelector('[name=residentBedtime]').value,
+          wakeup: row.querySelector('[name=residentWakeup]').value,
+        })).filter(resident => resident.workspaceId)
         data.qqEnabled = field('qqEnabled').checked
         data.thoughts = field('thoughts').checked
         data.followDailyPlan = field('followDailyPlan').checked
@@ -73,6 +127,7 @@
         const res = await fetch('/api/setup', { method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(data) })
         const out = await res.json()
         if (!res.ok) throw Error(out.message || '保存失败，请再试一次。')
+        try { localStorage.setItem('room3d-q', field('quality').value) } catch {}
         location.assign('/')
       } catch (error) { feedback(error.message); save.disabled = false }
     })

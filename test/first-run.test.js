@@ -76,7 +76,7 @@ test('fresh install binds an existing workspace and keeps each room state separa
   assert.equal(state.displayName, '鲸泡')
   assert.equal(state.on, true)
   assert.equal(state.cat, null)
-  assert.equal(state.career.status, 'searching')
+  assert.equal(state.career.status, 'at_home')
   assert.equal(state.lighting, 'auto')
   assert.equal((await dshSettings('GET')).body.config.followDailyPlan, false)
   assert.equal((await dshSettings('POST', { followDailyPlan: true }, 'http://example.test')).code, 403)
@@ -108,6 +108,8 @@ test('fresh install binds an existing workspace and keeps each room state separa
   assert.equal(look.when(actor('a-group', first.path)), false)
   const doRoom = tools.get('room_do')
   assert.match((await doRoom.execute({ activity: 'work_stay_home' }, actor('a-group', first.path))).text, /绑定/)
+  await doRoom.execute({ activity: 'jobsearch' }, actor('a-1', first.path))
+  assert.equal((await (await get('/api/state')).json()).career.status, 'searching')
   assert.match((await doRoom.execute({ activity: 'work_stay_home' }, actor('a-1', first.path))).text, /先不找工作/)
   assert.equal((await (await get('/api/state')).json()).career.status, 'at_home')
   assert.equal((await post('/api/city-dispatch', { destination: 'cafe' })).status, 200)
@@ -124,11 +126,90 @@ test('fresh install binds an existing workspace and keeps each room state separa
   assert.equal((await dshSettings('GET')).body.agenda.today.items[0].activity, '午后看书')
   const saved = JSON.parse(await readFile(join(room, 'settings.json'), 'utf8'))
   assert.equal(saved.workspaceId, first.id)
+
+  const third = { id: 'c', title: '小蓝', path: join(home, 'workspace c'), sessionIds: ['c-1'] }
+  await mkdir(third.path)
+  workspaces.push(third)
+  const thirdState = join(room, 'workspaces', 'workspace-c')
+  await mkdir(thirdState, { recursive: true })
+  const now = Date.now()
+  const localStory = {
+    lastTick: now, log: [], thoughts: [],
+    act: { id: 'idle', label: '在客厅待着', at: 'rug', since: now, until: now + 60000 },
+    needs: { satiety: 70, bladder: 80, energy: 75, fun: 60, social: 55, hygiene: 80 },
+    neighborhood: { contacts: { bakery: { visits: 1 } } },
+  }
+  const { neighborhoodVisit, finishNeighborhoodVisit } = await import('../lib/neighborhood.js')
+  const episode = neighborhoodVisit(localStory, 'bakery', now)
+  assert.equal(episode.bakeryChapter.id, 'idea')
+  assert.doesNotMatch(episode.lines.join(' '), /大肥鱼|本鱼/)
+  finishNeighborhoodVisit(localStory, 'bakery', now, episode.topic, episode)
+  await writeFile(join(thirdState, 'state.json'), JSON.stringify(localStory))
+  const residents = [{ workspaceId: first.id, displayName: '鲸泡' }, { workspaceId: third.id, displayName: '小蓝', bedtime: '22:15', wakeup: '06:15' }]
+  assert.equal((await post('/api/setup', { ...settings, workspaceId: second.id, residents: [residents[1], residents[1]] })).status, 400)
+  assert.equal((await post('/api/setup', { ...settings, displayName: '阿墨', workspaceId: second.id, residents })).status, 200)
+  const readState = async () => (await get('/api/state')).json()
+  const beforeCare = await readState()
+  assert.deepEqual(beforeCare.residents.map(item => item.displayName), ['鲸泡', '小蓝'])
+  assert.equal(beforeCare.residents[0].act.leisure.kind, 'cafe')
+  assert.equal(beforeCare.displayName, '阿墨')
+  assert.equal(beforeCare.neighborhood.bakeryStory, null)
+  assert.equal(beforeCare.residents[0].neighborhood.bakeryStory, null)
+  assert.equal(beforeCare.residents[1].neighborhood.bakeryStory.entries[0].id, 'idea')
+  assert.equal(look.when(actor('c-1', third.path)), true)
+  assert.match((await look.execute({}, actor('c-1', third.path))).text, /阿棠想用剩下的糖渍橘皮/)
+  assert.equal(tools.get('room_snapshot').when(actor('c-1', third.path)), false)
+  const tool = tools.get('room_agreement')
+  const notebook = tools.get('room_notebook')
+  const note = { operation: 'write', text: '给小蓝的独立留言', workspaceId: third.id }
+  assert.equal((await post('/api/room-notebook', note, 'http://example.test')).status, 403)
+  assert.equal((await post('/api/room-notebook', note)).status, 200)
+  assert.doesNotMatch(JSON.stringify(await readState()), /给小蓝的独立留言/)
+  const guestNotes = await (await post('/api/room-notebook', { operation: 'list', workspaceId: third.id })).json()
+  assert.equal(guestNotes.entries[0].text, note.text)
+  assert.deepEqual((await (await post('/api/room-notebook', { operation: 'list', workspaceId: second.id })).json()).entries, [])
+  const readThroughTool = await notebook.execute({ operation: 'list' }, actor('c-1', third.path))
+  const [received] = JSON.parse(readThroughTool.text)
+  assert.equal(received.id, guestNotes.entries[0].id)
+  assert.equal((await notebook.execute({ operation: 'write', text: '小蓝的回信', replyTo: received.id }, actor('c-1', third.path))).text, '留言已写好。')
+  assert.equal((await get('/r3d/room-notebook-controls.js')).status, 200)
+  const startsAt = new Date(Date.now() + 60 * 60_000).toISOString()
+  await tool.execute({ operation: 'confirm', startsAt, destination: 'park', mutuallyConfirmed: true }, actor('c-1', third.path))
+  const withAgreement = await readState()
+  assert.deepEqual(withAgreement.roomAgreements, [])
+  const [{ id }] = withAgreement.residents[1].roomAgreements
+  const change = { id, workspaceId: third.id, operation: 'suggest', startsAt: new Date(Date.now() + 2 * 60 * 60_000).toISOString() }
+  assert.equal((await get('/r3d/room-agreement-controls.js')).status, 200)
+  assert.equal((await post('/api/room-agreement', change, 'http://example.test')).status, 403)
+  assert.equal((await post('/api/room-agreement', { ...change, operation: 'reschedule', mutuallyConfirmed: true })).status, 400)
+  assert.equal((await post('/api/room-agreement', change)).status, 200)
+  const [proposed] = (await readState()).residents[1].roomAgreements
+  assert.equal(proposed.at, Date.parse(startsAt))
+  assert.equal(proposed.proposedAt, Date.parse(change.startsAt))
+  assert.equal((await post('/api/room-agreement', { ...change, operation: 'cancel' })).status, 200)
+  assert.equal((await readState()).residents[1].roomAgreements[0].status, 'cancelled')
+  assert.equal((await post('/api/care', { workspaceId: third.id, action: 'company' }, 'http://example.test')).status, 403)
+  assert.equal((await post('/api/care', { workspaceId: third.id, action: 'company' })).status, 200)
+  const afterCare = await readState()
+  assert.equal(afterCare.act.id, beforeCare.act.id)
+  assert.equal(afterCare.residents[1].act.id, 'company')
+  assert.ok(afterCare.residents[1].recovering.includes('social'))
+  assert.equal((await post('/api/care', { workspaceId: first.id, action: 'sleepTogether' })).status, 409)
+  assert.equal((await readState()).act.id, beforeCare.act.id)
+  assert.equal((await post('/api/care', { workspaceId: third.id, action: 'sleepTogether' })).status, 200)
+  const sleeping = await readState()
+  assert.equal(sleeping.act.id, 'nap')
+  assert.equal(sleeping.residents[1].act.id, 'nap')
+  assert.deepEqual(sleeping.bedOccupants, [second.id, third.id])
+  assert.ok(sleeping.recovering.includes('social'))
+  assert.equal((await post('/api/setup', { ...settings, workspaceId: third.id, residents: [] })).status, 200)
+  assert.equal((await readState()).act.id, 'nap')
+  assert.deepEqual((await readState()).residents, [])
 })
 
 test('a plan starts on time, protects manual activities and handles an after-midnight bedtime', async () => {
   const { planTarget } = await import('../lib/room-agenda.js')
-  const { startAct, step } = await import('../lib/life.js')
+  const { applyNeeds, startAct, step } = await import('../lib/life.js')
   const noon = new Date(2026, 6, 19, 12, 0).getTime()
   assert.equal(planTarget(new Date(2026, 6, 19, 22, 45).getTime(), '23:00', 30), '2026-07-20')
   assert.equal(planTarget(new Date(2026, 6, 19, 23, 55).getTime(), '00:15', 30), '2026-07-20')
@@ -143,8 +224,35 @@ test('a plan starts on time, protects manual activities and handles an after-mid
   const env = { agenda: { day: {}, active: { roomAction: 'read', key: 'noon-read', until: noon + 15 * 60000 } } }
   assert.equal(step(make('owner'), cfg, noon, env), null)
   const s = make('sim')
+  const caredFor = make('sim')
+  const socialBefore = caredFor.needs.social
+  applyNeeds(caredFor, 'company', 15)
+  assert.ok(caredFor.needs.social > socialBefore)
   assert.equal(step(s, cfg, noon, env), 'read')
   assert.equal(s.act.by, 'calendar')
   assert.equal(s.act.agendaKey, 'noon-read')
   assert.equal(s.act.until, noon + 15 * 60000)
+})
+
+test('daily highlights come from actual events, omit routine repeats and use the current day', async () => {
+  const { roomToday } = await import('../lib/room-today.js')
+  const now = new Date(2026, 6, 19, 14, 0).getTime(), minute = 60_000
+  const state = {
+    log: [
+      { at: now - 24 * 60 * minute, id: 'eat', label: '昨天吃过午饭' },
+      { at: now - 32 * minute, id: 'read', label: '窝在沙发上看书' },
+      { at: now - 19 * minute, id: 'read', label: '窝在沙发上看书' },
+      { at: now - 8 * minute, id: 'toilet', label: '上厕所' },
+      { at: now + minute, id: 'nap', label: '睡午觉' },
+    ],
+    career: { history: [{ at: now - 25 * minute, text: '收到了面试回复。' }] },
+    leisure: { history: [{ at: now - 13 * minute, visited: true, text: '去面包店看望阿棠。' }] },
+    roommateChat: { at: now - 2 * minute },
+  }
+  assert.deepEqual(roomToday(state, now, '鲸泡').map(event => [event.resident, event.category, event.label]), [
+    ['鲸泡', '陪伴', '和菲比啾比在小屋里聊了一会儿'],
+    ['鲸泡', '外出', '去面包店看望阿棠'],
+    ['鲸泡', '居家', '窝在沙发上看书'],
+    ['鲸泡', '工作', '收到了面试回复'],
+  ])
 })

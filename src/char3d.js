@@ -2,6 +2,16 @@
 // 大肥鱼模型由不想待在银河系制作，经授权随项目发布。
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
+
+const models = new Map();
+const faceTextures = new Map();
+const preparedGeometry = new WeakSet();
+
+function cachedLoad(cache, url, load) {
+  if (!cache.has(url)) cache.set(url, load(url).catch(error => { cache.delete(url); throw error; }));
+  return cache.get(url);
+}
 
 const D2R = Math.PI / 180;
 const AX = { X: new THREE.Vector3(1, 0, 0), Y: new THREE.Vector3(0, 1, 0), Z: new THREE.Vector3(0, 0, 1) };
@@ -258,8 +268,8 @@ export class DFY {
     this.faceMeshes = [];
   }
   async load() {
-    const gltf = await new GLTFLoader().loadAsync(this.base + 'dfy.glb');
-    const m = gltf.scene; m.scale.setScalar(this.scale); m.position.y = SOLE * this.scale;
+    const gltf = await cachedLoad(models, this.base + 'dfy.glb', url => new GLTFLoader().loadAsync(url));
+    const m = cloneSkeleton(gltf.scene); m.scale.setScalar(this.scale); m.position.y = SOLE * this.scale;
     this.root.add(m); this.model = m;
     m.updateMatrixWorld(true);
     this.mats = []; const outlines = [];
@@ -325,19 +335,22 @@ export class DFY {
         t.name = s.name; this.mats.push(t); return t;
       });
       o.material = Array.isArray(o.material) ? toon : toon[0];
-      if (src.length === 1 && src[0].name === 'dfy_body0') {
-        reshapeHeadMesh(o.geometry, src[0].name, closedFace(o.geometry));
+      const face = src.length === 1 && src[0].name === 'dfy_body0';
+      if (!preparedGeometry.has(o.geometry)) {
+        if (face) reshapeHeadMesh(o.geometry, src[0].name, closedFace(o.geometry));
+        else if (src.some(s => /^dfy_(hair|deco)$/.test(s.name))) reshapeHeadMesh(o.geometry, src[0].name);
+        else if (src.some(s => s.name === 'dfy_tail')) roundTail(o.geometry);
+        preparedGeometry.add(o.geometry);
+      }
+      if (face) {
         o.updateMorphTargets();
         this.faceMeshes.push(o);
-      } else if (src.some(s => /^dfy_(hair|deco)$/.test(s.name))) {
-        reshapeHeadMesh(o.geometry, src[0].name);
-      } else if (src.some(s => s.name === 'dfy_tail')) {
-        roundTail(o.geometry);
       }
       if (src.some((s) => /^dfy_(hair|tail)/.test(s.name))) outlines.push(o);
     });
     // 描边：同一套骨骼的反面外扩网格
     const olMat = new THREE.MeshBasicMaterial({ color: 0x222838, side: THREE.BackSide });
+    this.outlineMaterial = olMat;
     olMat.onBeforeCompile = (sh) => { sh.vertexShader = sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n transformed += normalize(objectNormal) * 0.0017;'); };
     for (const o of outlines) {
       const ol = new THREE.SkinnedMesh(o.geometry, olMat); ol.frustumCulled = false; ol.bind(o.skeleton, o.bindMatrix); o.parent.add(ol);
@@ -362,13 +375,21 @@ export class DFY {
     const tl = new THREE.TextureLoader();
     await Promise.all(['smile', 'talk'].map(async (k) => {
       try {
-        const t = await tl.loadAsync(this.base + `face_${k}.webp`);
+        const t = await cachedLoad(faceTextures, this.base + `face_${k}.webp`, url => tl.loadAsync(url));
         t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; t.channel = this.faces.open.channel;
         this.filterTexture(t); this.faces[k] = t;
       } catch (error) { console.warn('表情贴图加载失败', k, error); }
     }));
     this.smileMap.value = this.faces.smile || this.faces.open;
     return this;
+  }
+  dispose() {
+    this.root.removeFromParent();
+    const skeletons = new Set();
+    this.model?.traverse(mesh => { if (mesh.isSkinnedMesh) skeletons.add(mesh.skeleton); });
+    for (const skeleton of skeletons) skeleton.dispose();
+    for (const material of this.mats || []) material.dispose();
+    this.outlineMaterial?.dispose();
   }
   bindRig(model, aliases = new Map()) {
     let skeleton;

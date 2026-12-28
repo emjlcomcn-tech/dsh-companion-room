@@ -251,6 +251,8 @@ export function buildRoom(K) {
   ];
   const sleepPillow = K.cushion(.78, .562, 2.76, 1.04, .135, .71, M.pillow, { puff: .34, seed: 15 });
   sleepPillow.visible = false;
+  const sharedPillows = [.39, 1.29].map((x, i) => K.cushion(x, .562, 2.76, .92, .135, .71, M.pillow, { puff: .34, seed: 16 + i }));
+  for (const pillow of sharedPillows) pillow.visible = false;
   const accentPillow = K.cushion(.95, .62, 3.0, .5, .16, .36, M.pink, { rot: [.7, .2, 0], seed: 8, puff: .7 });
   const duvetFlat = K.duvet(.2, 3.42, 2.2, 2.36, .585, M.duvet, { hw: .03 });
   // 睡觉时的被子拉到胸口；真正的形状在 main.js 的 fitDuvet 里按她身体的高度场“盖”上去，这里的鼓包只是模型没加载时的兜底
@@ -654,10 +656,13 @@ export function buildRoom(K) {
       east.visible = eye.x <= W + .10;
       corner.visible = north.visible || east.visible;
     },
-    setSleep(b) {
+    setSleep(count) {
+      const b = count > 0;
       duvetFlat.visible = bedFold.visible = runnerTop.visible = runnerSide.visible = accentPillow.visible = !b;
       for (const pillow of pillows) pillow.visible = !b;
-      duvetSleep.visible = sleepPillow.visible = b;
+      duvetSleep.visible = b;
+      sleepPillow.visible = count === 1;
+      for (const pillow of sharedPillows) pillow.visible = count === 2;
     },
     duvetSleep,
     setCooking(b) { burner.userData.I.night = burner.userData.I.day = b ? 5 : 0; burner.emissiveIntensity = b ? 5 : 0; },

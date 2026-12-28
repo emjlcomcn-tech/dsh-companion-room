@@ -50,6 +50,7 @@ html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 "PingFang
 .chip.tell{background:color-mix(in srgb,var(--accent) 22%,var(--chip))}
 .chip.dream{background:color-mix(in srgb,#9b7fd1 25%,var(--chip))}
 .needs{display:grid;grid-template-columns:52px 1fr 30px;gap:6px 8px;align-items:center;font-size:13px}
+.needHint{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-bottom:6px}.needHint button{padding:3px 8px;font-size:12px}
 .bar{height:8px;border-radius:999px;background:var(--chip);overflow:hidden}
 .bar i{display:block;height:100%;border-radius:999px;background:var(--ok);transition:width .6s}
 .bar i.mid{background:#d9a441}.bar i.low{background:var(--warn)}
@@ -109,6 +110,7 @@ body.share .sharecard{display:block}
   .hud .now{display:none}
   .panel{border-left:0;border-top:1px solid var(--line);max-height:none;padding:16px}
 }
+#roomNotebook textarea{display:block;width:100%;max-width:100%;margin:8px 0;padding:7px;border:1px solid currentColor;border-radius:8px;background:transparent;color:inherit;font:inherit}#notebookEntries p{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}#notebookEntries blockquote{margin:4px 0;padding-left:8px;border-left:2px solid currentColor;font-size:.9em;white-space:pre-wrap;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -136,16 +138,50 @@ body.share .sharecard{display:block}
       <div class="err" id="err"></div>
     </div>
     <div class="card">
+      <h3>她自己的小计划</h3><div id="personalProject"></div>
+    </div>
+    <p id="roomAfternoon" class="small" hidden></p>
+    <ul class="list" id="householdHabits" hidden></ul>
+    <details id="roomNotebook" class="card" hidden>
+      <summary>小屋留言簿</summary>
+      <p id="notebookEmpty" class="small">留言簿还是空的。</p>
+      <ul id="notebookEntries" class="list"></ul>
+      <form id="notebookForm">
+        <small id="notebookReply"></small><button type="button" id="notebookCancelReply" hidden>取消回复</button>
+        <label for="notebookText">留句话</label>
+        <textarea id="notebookText" rows="3" maxlength="280" required></textarea>
+        <button type="submit">写入留言簿</button>
+      </form>
+      <p id="notebookFeedback" class="small" role="status"></p>
+    </details>
+    <section class="card" id="classicRoomItems" hidden>
+      <h3>屋里的小东西</h3><div id="classicRoomObjectList"></div>
+    </section>
+    <section class="card" id="roomConnections" hidden>
+      <h3>邻里和约定</h3><ul class="list" id="connectionDetails"></ul>
+      <form id="agreementForm" hidden>
+        <label>想改到 <input type="datetime-local" name="startsAt" required></label>
+        <button type="submit">记下提议</button> <button type="button" id="closeAgreementForm">收起</button>
+      </form>
+      <p id="agreementFeedback" class="small" role="status"></p>
+    </section>
+    <div class="card">
+      <h3>小屋今日动态</h3>
+      <ul class="list" id="todayActivity"></ul>
+    </div>
+    <section class="card" id="classicBakery" hidden>
+      <h3 id="classicBakeryTitle"></h3><ul class="list" id="classicBakeryEntries"></ul>
+    </section>
+    <div class="card">
       <h3>身体</h3>
-      <div class="needs" id="needs"></div>
+      <p class="small" id="careFeedback" role="status"></p><div class="needs" id="needs"></div>
     </div>
     <div class="card">
       <h3>想法时间线</h3>
       <ul class="list" id="thoughts"></ul>
     </div>
     <div class="card">
-      <h3>今天做了什么</h3>
-      <ul class="list" id="log"></ul>
+      <details><summary>今天的完整记录</summary><ul class="list" id="log"></ul></details>
     </div>
     <div class="small" id="foot"></div>
     <div class="small" style="margin-top:6px">换个样子看：<a href="?theme=cozy" style="color:var(--accent)">暖色小屋</a> · <a href="?theme=cyber" style="color:var(--accent)">赛博夜城</a>（只换你这边看到的；默认用哪个在 xiaoqian-life.json 的 theme 里改）</div>
@@ -1148,8 +1184,81 @@ function updateLights() {
 // ---------- 面板
 const fmt = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))
+let pendingCare = false
+document.getElementById('needs').addEventListener('click', async event => {
+  const button = event.target.closest('[data-care]')
+  if (!button || !S?.on || pendingCare) return
+  pendingCare = true
+  button.disabled = true
+  const feedback = document.getElementById('careFeedback')
+  feedback.textContent = '正在安排……'
+  try {
+    const res = await fetch('/api/care', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ workspaceId: S.workspaceId, action: button.dataset.care }) })
+    feedback.textContent = (await res.json()).message
+    if (res.ok) await poll()
+  } catch { feedback.textContent = '暂时连不上小屋，请稍后再试。' }
+  finally { pendingCare = false; renderPanel() }
+})
+function projectMarkup(project) {
+  if (!project) return '<p class="small">她还没给自己定小计划。</p>'
+  const status = { active: '慢慢做', paused: '暂时搁着', completed: '做完了', dropped: '已经放下' }
+  return `<strong>${esc(project.label)}</strong> <span class="chip">${esc(status[project.status])}</span>`
+    + (project.reason ? `<div class="small">${esc(project.reason)}</div>` : '')
+    + (project.progress ? `<div>${esc(project.progress)}</div>` : '')
+    + (project.next && project.status === 'active' ? `<div class="small">${esc(project.next)}</div>` : '')
+}
+function connectionMarkup(state) {
+  const { guest, preference, bookmark, lastGift } = state.roomSocial || {}
+  const notice = { knocking: '阿棠在门外敲门', hosting: '阿棠在客厅做客', note: '门边贴着阿棠留下的纸条' }[guest?.status]
+  const details = []
+  if (notice) details.push(notice)
+  if (preference) details.push(preference.label)
+  if (bookmark) details.push(bookmark.title ? `读${bookmark.title}时用上了${bookmark.from}送的书签` : `收着${bookmark.from}送的书签`)
+  if (lastGift) details.push(lastGift)
+  const markup = details.map(detail => `<li>${esc(detail)}</li>`)
+  const date = (at) => new Date(at).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
+  for (const entry of (state.roomAgreements || []).filter(item => ['confirmed', 'queued', 'needs_reschedule'].includes(item.status))) {
+    const label = `${entry.label} · ${entry.status === 'needs_reschedule' ? '待改期' : date(entry.at)}${entry.proposedAt ? ` · 想改到 ${date(entry.proposedAt)}` : ''}`
+    const attrs = `data-id="${esc(entry.id)}" data-workspace="${esc(state.workspaceId || '')}"`
+    const controls = ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
+      ? ` <button type="button" data-agreement="suggest" ${attrs}>提议改期</button> <button type="button" data-agreement="cancel" ${attrs}>取消约定</button>` : ''
+    markup.push(`<li>${esc(label)}${controls}</li>`)
+  }
+  return { notice, markup: markup.join('') }
+}
+let classicObjects = ''
+function renderRoomObjects(items = []) {
+  const markup = items.map(item => `<details><summary>${esc(item.name)}</summary><p>${esc(item.detail)}</p></details>`).join('')
+  if (markup === classicObjects) return
+  classicObjects = markup
+  document.getElementById('classicRoomItems').hidden = !markup
+  document.getElementById('classicRoomObjectList').innerHTML = markup
+}
 function renderPanel() {
   const a = S.act
+  renderRoomObjects([...(S.roomObjects || []), ...(S.roomSupper ? [S.roomSupper] : [])])
+  const notebook = document.getElementById('roomNotebook')
+  if (S.displayName && notebook.dataset.residentName !== S.displayName) notebook.dataset.residentName = S.displayName
+  const afternoon = document.getElementById('roomAfternoon')
+  afternoon.hidden = !S.freeAfternoon
+  afternoon.textContent = S.freeAfternoon?.label || ''
+  const habits = document.getElementById('householdHabits')
+  habits.hidden = !S.householdHabits?.length
+  habits.innerHTML = (S.householdHabits || []).map(label => `<li>${esc(label)}</li>`).join('')
+  const cake = S.neighborhood?.bakeryStory
+  document.getElementById('classicBakery').hidden = !cake
+  if (cake) {
+    document.getElementById('classicBakeryTitle').textContent = cake.title
+    document.getElementById('classicBakeryEntries').innerHTML = cake.entries.map(entry => {
+      const date = new Date(entry.at).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric', timeZone: 'Asia/Shanghai' })
+      return `<li><time class="t">${esc(date)}</time><strong>${esc(entry.title)}</strong><div class="small">${esc(entry.summary)}</div></li>`
+    }).join('')
+  }
+  document.getElementById('personalProject').innerHTML = projectMarkup(S.personalProject)
+  const { markup } = connectionMarkup(S)
+  document.getElementById('roomConnections').hidden = !markup
+  document.getElementById('connectionDetails').innerHTML = markup
   document.getElementById('emo').textContent = a.emoji
   document.getElementById('lbl').textContent = a.label
   const mins = Math.round((S.now - a.since) / 60000)
@@ -1166,10 +1275,13 @@ function renderPanel() {
   const btn = document.getElementById('thinkBtn'); if (!btn.dataset.busy) btn.disabled = !!S.thinking
   document.getElementById('needs').innerHTML = S.needDefs.map((n) => {
     const v = Math.round(S.needs[n.id]); const cls = v < 25 ? 'low' : v < 45 ? 'mid' : ''
-    return `<span>${n.name}</span><span class="bar"><i class="${cls}" style="width:${v}%"></i></span><span class="num">${v}</span>`
+    const restoring = v < 100 && S.recovering?.includes(n.id) ? ' 正在恢复。' : ''
+    return `<span>${esc(n.name)}</span><span class="bar" role="progressbar" aria-label="${esc(n.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${v}"><i class="${cls}" style="width:${v}%"></i></span><span class="num">${v}</span>`
+      + (n.action ? `<div class="needHint"><span class="small">${esc(n.effect)}${restoring}</span><button class="btn" type="button" data-care="${esc(n.action)}" ${S.on && !pendingCare ? '' : 'disabled'}>${esc(n.button)}</button></div>` : '')
   }).join('')
   document.getElementById('thoughts').innerHTML = S.thoughts.slice(0, 20).map((t) => `<li><span class="t">${fmt(t.at)}</span>${t.dream ? '💭 ' : ''}${esc(t.text)}${t.mood ? ` <span class="chip">${esc(t.mood)}</span>` : ''}${t.tell ? `<div class="small">想跟主人说：「${esc(t.tell)}」${t.reach ? ' · ' + esc(t.reach) : ''}</div>` : ''}</li>`).join('') || '<li class="small">还没有</li>'
   document.getElementById('log').innerHTML = S.log.map((l) => `<li><span class="t">${fmt(l.at)}</span>${esc(l.label)}${l.by === 'self' ? ' <span class="chip">她自己决定的</span>' : ''}</li>`).join('') || '<li class="small">今天还没开始</li>'
+  document.getElementById('todayActivity').innerHTML = (S.todayActivity || []).map(event => `<li><time class="t">${fmt(event.at)}</time><span class="chip">${esc(event.category)}</span> ${S.residents?.length ? `<strong>${esc(event.resident)}</strong> ` : ''}${esc(event.label)}${event.reason ? `<div class="small">${esc(event.reason)}</div>` : ''}</li>`).join('') || '<li class="small">今天还没有生活记录。</li>'
   document.getElementById('foot').textContent = (ANIM ? '角色动画：蓝毛小女仆桌宠动作包（hunmer/aboutme-pets，上游 PC2005-cloud/dsh-pet），仅限非商用 · ' : '') + (S.lanUrls && S.lanUrls.length ? `手机（同一个 Wi-Fi）打开：${S.lanUrls.join(' 或 ')} · ` : '') + `作息：${S.schedule.bedtime} 睡 · ${S.schedule.wakeup} 起 · 今天想了 ${S.day.thoughts || 0} 次 · 主动找主人 ${S.day.proactive || 0}/${S.schedule.proactivePerDay} · 下次想事约 ${S.nextThinkIn} 分钟后`
 }
 
@@ -1237,5 +1349,7 @@ window.addEventListener('resize', placeOverlay)
   requestAnimationFrame(frame)
 })()
 </script>
+<script src="/r3d/room-agreement-controls.js"></script>
+<script src="/r3d/room-notebook-controls.js"></script>
 </body>
 </html>
